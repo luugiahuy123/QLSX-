@@ -5,14 +5,19 @@ const { Text } = Typography;
 
 export interface ProductivityIssueRow {
   item_code: string;
-  layout_key11?: string;
+  layout_key11?: string | null;
   _std_coefficient?: number | null;
   std_coefficient?: number | null;
+  standard_coefficient?: number | null;
   stdCoeff?: number | null;
+  layout_ratio?: number | null;
   ratio?: number | null;
   reason?: string | null;
-  qty_layout_output?: number | null;
+  qty_layout_output?: string | number | null;
   qty_actual?: number | null;
+  missing_standard?: boolean;
+  missing_layout?: boolean;
+  row_count?: number;
 }
 
 interface UnifiedIssue {
@@ -36,25 +41,25 @@ export const ProductivityIssuesPanel: React.FC<ProductivityIssuesPanelProps> = (
   const unified = useMemo(() => {
     const map = new Map<string, UnifiedIssue>();
 
-    const merge = (r: ProductivityIssueRow) => {
+    const merge = (r: ProductivityIssueRow, source: "std" | "layout") => {
       const itemCode = String(r.item_code ?? "").trim().toUpperCase();
       const key11 = String(
         r.layout_key11 || itemCode.substring(0, 11),
       ).trim().toUpperCase();
       const k = `${itemCode}__${key11}`;
 
-      const stdVal = Number(
-        r._std_coefficient ?? r.std_coefficient ?? r.stdCoeff,
-      );
-      const stdMissing = !(Number.isFinite(stdVal) && stdVal > 0);
-
-      const saved = Number(r.qty_layout_output);
+      const rawSaved = r.qty_layout_output;
+      const saved =
+        rawSaved === null || rawSaved === undefined || rawSaved === ""
+          ? NaN
+          : Number(rawSaved);
       const qtyActual = Number(r.qty_actual ?? 0);
-      const ratioNum =
-        r.ratio === null || r.ratio === undefined ? NaN : Number(r.ratio);
-      const reasonStr = String(r.reason ?? "");
+      const reasonStr = String(r.reason ?? "").trim();
+
+      const stdMissing = source === "std" || Boolean(r.missing_standard);
       const layoutMissing =
-        !Number.isFinite(ratioNum) ||
+        source === "layout" ||
+        Boolean(r.missing_layout) ||
         reasonStr.includes("Thiếu hệ số layout") ||
         reasonStr.includes("SL theo SP Layout = 0") ||
         (Number.isFinite(saved) && saved === 0 && qtyActual > 0);
@@ -80,8 +85,8 @@ export const ProductivityIssuesPanel: React.FC<ProductivityIssuesPanelProps> = (
       }
     };
 
-    stdMissingList.forEach(merge);
-    layoutIssueList.forEach(merge);
+    stdMissingList.forEach((r) => merge(r, "std"));
+    layoutIssueList.forEach((r) => merge(r, "layout"));
 
     return Array.from(map.values());
   }, [stdMissingList, layoutIssueList]);

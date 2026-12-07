@@ -1,18 +1,41 @@
-import axios, { type InternalAxiosRequestConfig } from "axios";
+import axios, {
+  type AxiosInstance,
+  type InternalAxiosRequestConfig,
+} from "axios";
 import { USER_API_URL } from "@/config/env";
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
   __isRetry?: boolean;
 }
 
+const LEGACY_AUTH_KEYS = [
+  "auth_token",
+  "auth_user",
+  "auth_my_modules",
+  "auth_my_modules_roles",
+];
+
+export function purgeLegacyAuthStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const key of LEGACY_AUTH_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const userApiClient = axios.create({
   baseURL: USER_API_URL,
-  timeout: 10000,
+  withCredentials: true,
+  timeout: 15000,
 });
 
 const refreshClient = axios.create({
   baseURL: USER_API_URL,
-  timeout: 10000,
+  withCredentials: true,
+  timeout: 15000,
 });
 
 let onHardLogoutCallback: (() => void) | null = null;
@@ -21,106 +44,75 @@ export function registerHardLogoutHandler(cb: () => void) {
 }
 
 export function triggerHardLogout() {
-  try {
-    localStorage.removeItem("auth_token");
-    localStorage.removeItem("auth_user");
-  } catch {
-    // ignore storage errors
-  }
+  purgeLegacyAuthStorage();
   onHardLogoutCallback?.();
 }
 
-userApiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem("auth_token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+let refreshPromise: Promise<boolean> | null = null;
+
+/** Gia hạn phiên tập trung qua HttpOnly cookie vg_refresh_token (single-flight). */
+export async function refreshAuthSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = refreshClient
+      .post("/Auth/refresh-token", {}, { withCredentials: true })
+      .then((res) => res.status >= 200 && res.status < 300)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
-  return config;
-});
-
-let isRefreshing = false;
-let queue: Array<(token: string | null) => void> = [];
-
-function enqueue(cb: (token: string | null) => void) {
-  queue.push(cb);
+  return refreshPromise;
 }
 
-function resolveQueue(newToken: string | null) {
-  queue.forEach((cb) => cb(newToken));
-  queue = [];
+function isNonRefreshableAuthPath(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes("/auth/login") ||
+    lower.includes("/auth/verify-otp") ||
+    lower.includes("/auth/refresh-token") ||
+    lower.includes("/auth/logout")
+  );
 }
 
-userApiClient.interceptors.response.use(
-  (res) => res,
-  async (error) => {
-    const status = error?.response?.status;
-    const original = error?.config as RetryableConfig | undefined;
-    if (!error?.response || !original) {
-      return Promise.reject(error);
-    }
+/** Gắn interceptor tự động refresh cookie 1 lần khi gặp 401. */
+export function attachSessionRefreshInterceptor(client: AxiosInstance): void {
+  client.interceptors.response.use(
+    (res) => res,
+    async (error) => {
+      const status = error?.response?.status;
+      const original = error?.config as RetryableConfig | undefined;
+      if (!error?.response || !original || status !== 401) {
+        return Promise.reject(error);
+      }
 
-    if (status === 401) {
       const url = String(original.url || "");
-      const isAuthPath =
-        url.includes("/login") ||
-        url.includes("/refresh") ||
-        url.includes("/forgot-password") ||
-        url.includes("/reset-password");
-
-      if (isAuthPath || original.__isRetry) {
-        triggerHardLogout();
+      if (isNonRefreshableAuthPath(url) || original.__isRetry) {
+        if (!url.toLowerCase().includes("/auth/me")) {
+          triggerHardLogout();
+        }
         return Promise.reject(error);
       }
 
       original.__isRetry = true;
-
-      if (isRefreshing) {
-        return new Promise((resolve) => {
-          enqueue((newToken) => {
-            if (newToken) {
-              original.headers.Authorization = `Bearer ${newToken}`;
-            }
-            resolve(userApiClient(original));
-          });
-        });
+      const refreshed = await refreshAuthSession();
+      if (refreshed) {
+        return client(original);
       }
 
-      isRefreshing = true;
-      try {
-        const currToken = localStorage.getItem("auth_token");
-        const resp = await refreshClient.post(
-          "/refresh",
-          {},
-          { headers: currToken ? { Authorization: `Bearer ${currToken}` } : {} },
-        );
-
-        const newToken: string | null =
-          resp?.data?.token || resp?.data?.access_token || null;
-        const newUser = resp?.data?.user || null;
-        if (!newToken) {
-          throw new Error("No token in refresh response");
+      const isMeCheck = url.toLowerCase().includes("/auth/me");
+      const isOnLoginPage =
+        typeof window !== "undefined" &&
+        window.location.pathname === "/login";
+      if (!isMeCheck || !isOnLoginPage) {
+        if (!isMeCheck) {
+          triggerHardLogout();
         }
-
-        localStorage.setItem("auth_token", newToken);
-        if (newUser) {
-          localStorage.setItem("auth_user", JSON.stringify(newUser));
-        }
-
-        isRefreshing = false;
-        resolveQueue(newToken);
-
-        original.headers.Authorization = `Bearer ${newToken}`;
-        return userApiClient(original);
-      } catch (refreshError) {
-        isRefreshing = false;
-        resolveQueue(null);
-        triggerHardLogout();
-        return Promise.reject(refreshError);
       }
-    }
+      return Promise.reject(error);
+    },
+  );
+}
 
-    return Promise.reject(error);
-  },
-);
+attachSessionRefreshInterceptor(userApiClient);
 
 export default userApiClient;

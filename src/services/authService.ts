@@ -1,10 +1,18 @@
+import { APPLICATION_CODE } from "@/config/env";
+import qlsxApiClient from "./api/qlsxApiClient";
 import userApiClient from "./api/userApiClient";
-import type { User, UserModule, UserModuleWithRoles } from "@/types/models";
+import type {
+  AuthUserInfoDto,
+  CentralAuthorization,
+  LoginResponseDto,
+  RefreshTokenResponseDto,
+  VerifyOtpRequest,
+  VerifyOtpResponseDto,
+} from "@/types/auth";
 
 export interface LoginPayload {
-  email: string;
+  usernameOrEmail: string;
   password: string;
-  remember?: boolean;
 }
 
 export interface ChangePasswordPayload {
@@ -14,35 +22,50 @@ export interface ChangePasswordPayload {
 }
 
 export const authService = {
-  login(data: LoginPayload) {
-    return userApiClient.post<{
-      token?: string;
-      access_token?: string;
-      user?: User;
-    }>("/login", data);
+  login(payload: LoginPayload) {
+    return userApiClient.post<LoginResponseDto>("/Auth/login", {
+      usernameOrEmail: payload.usernameOrEmail.trim(),
+      password: payload.password,
+      applicationCode: APPLICATION_CODE,
+      deviceType: "WEB",
+    });
   },
+
+  verifyOtp(payload: VerifyOtpRequest) {
+    return userApiClient.post<VerifyOtpResponseDto>("/Auth/verify-otp", {
+      loginSessionId: payload.loginSessionId,
+      otp: payload.otp.trim(),
+    });
+  },
+
+  refreshToken() {
+    return userApiClient.post<RefreshTokenResponseDto>(
+      "/Auth/refresh-token",
+      {},
+    );
+  },
+
   logout() {
-    return userApiClient.post("/logout");
+    return userApiClient.post("/Auth/logout", {});
   },
-  changePassword(data: ChangePasswordPayload) {
-    return userApiClient.post("/change-password", data);
-  },
-  sendResetLink(data: { email: string }) {
-    return userApiClient.post("/forgot-password", data);
-  },
-  resetPassword(data: Record<string, unknown>) {
-    return userApiClient.post("/reset-password", data);
-  },
-  refresh() {
-    return userApiClient.post("/refresh");
-  },
+
   me() {
-    return userApiClient.get<User>("/me");
+    return userApiClient.get<AuthUserInfoDto>("/Auth/me");
   },
-  meModules() {
-    return userApiClient.get<UserModule[]>("/me/modules");
+
+  testQlsxAuth() {
+    return qlsxApiClient.get("/test-auth");
   },
-  meModulesWithRoles() {
-    return userApiClient.get<UserModuleWithRoles[]>("/me/modules-with-roles");
+
+  getQlsxAuthorization() {
+    return qlsxApiClient.get<CentralAuthorization>("/authorization/me");
+  },
+
+  changePassword(_data: ChangePasswordPayload) {
+    return Promise.reject(
+      new Error(
+        "Tính năng đổi mật khẩu chưa nằm trong phạm vi tích hợp Giai đoạn 01.",
+      ),
+    );
   },
 };

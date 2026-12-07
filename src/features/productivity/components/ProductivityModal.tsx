@@ -12,8 +12,8 @@ interface ProductivityModalProps {
   onCancel: () => void;
   onSubmit: (payload: {
     production_date: string;
-    workshop_id: number;
-    team_id: number;
+    workshop_id: string;
+    team_id: string;
     order_no: string;
     item_code: string;
     qty_actual: number;
@@ -22,8 +22,8 @@ interface ProductivityModalProps {
 
 interface FormValues {
   production_date: Dayjs;
-  workshop_id: number;
-  team_id: number;
+  workshop_id: string;
+  team_id: string;
   order_no: string;
   item_code: string;
   qty_actual: number;
@@ -57,8 +57,8 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
     } else {
       form.setFieldsValue({
         production_date: dayjs(),
-        workshop_id: undefined as unknown as number,
-        team_id: undefined as unknown as number,
+        workshop_id: undefined as unknown as string,
+        team_id: undefined as unknown as string,
         order_no: "",
         item_code: "",
         qty_actual: 0,
@@ -68,21 +68,21 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
 
   const filteredTeams = useMemo(() => {
     if (!workshopId) return teams;
-    return teams.filter((t) => Number(t.workshop_id) === Number(workshopId));
+    return teams.filter((t) => String(t.workshop_id) === String(workshopId));
   }, [teams, workshopId]);
 
-  const handleWorkshopChange = (wid: number) => {
+  const handleWorkshopChange = (wid: string) => {
     const currTeamId = form.getFieldValue("team_id");
     if (currTeamId) {
-      const t = teams.find((x) => Number(x.id) === Number(currTeamId));
-      if (t && Number(t.workshop_id) !== Number(wid)) {
+      const t = teams.find((x) => String(x.id) === String(currTeamId));
+      if (t && String(t.workshop_id) !== String(wid)) {
         form.setFieldValue("team_id", undefined);
       }
     }
   };
 
-  const handleTeamChange = (tid: number) => {
-    const t = teams.find((x) => Number(x.id) === Number(tid));
+  const handleTeamChange = (tid: string) => {
+    const t = teams.find((x) => String(x.id) === String(tid));
     if (t && t.workshop_id) {
       form.setFieldValue("workshop_id", t.workshop_id);
     }
@@ -92,11 +92,11 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
     const values = await form.validateFields();
     onSubmit({
       production_date: values.production_date.format("YYYY-MM-DD"),
-      workshop_id: Number(values.workshop_id),
-      team_id: Number(values.team_id),
+      workshop_id: String(values.workshop_id),
+      team_id: String(values.team_id),
       order_no: values.order_no.trim(),
       item_code: values.item_code.trim(),
-      qty_actual: Number(values.qty_actual ?? 0),
+      qty_actual: Math.trunc(Number(values.qty_actual ?? 0)),
     });
   };
 
@@ -159,7 +159,21 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
         <Form.Item
           name="team_id"
           label="Tổ"
-          rules={[{ required: true, message: "Vui lòng chọn tổ" }]}
+          rules={[
+            { required: true, message: "Vui lòng chọn tổ" },
+            {
+              validator(_, val: string | undefined) {
+                if (!val || !workshopId) return Promise.resolve();
+                const t = teams.find((x) => String(x.id) === String(val));
+                if (t && String(t.workshop_id) !== String(workshopId)) {
+                  return Promise.reject(
+                    new Error("Tổ đã chọn không thuộc phân xưởng đang chọn"),
+                  );
+                }
+                return Promise.resolve();
+              },
+            },
+          ]}
         >
           <Select
             showSearch
@@ -182,9 +196,10 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
               whitespace: true,
               message: "Vui lòng nhập đơn hàng",
             },
+            { max: 100, message: "Đơn hàng tối đa 100 ký tự" },
           ]}
         >
-          <Input placeholder="Nhập số đơn hàng" />
+          <Input placeholder="Nhập số đơn hàng" maxLength={100} />
         </Form.Item>
 
         <Form.Item
@@ -196,19 +211,37 @@ export const ProductivityModal: React.FC<ProductivityModalProps> = ({
               whitespace: true,
               message: "Vui lòng nhập mã hàng",
             },
+            { max: 100, message: "Mã hàng tối đa 100 ký tự" },
           ]}
         >
-          <Input placeholder="Nhập mã hàng" />
+          <Input placeholder="Nhập mã hàng" maxLength={100} />
         </Form.Item>
 
         <Form.Item
           name="qty_actual"
           label="SL thực tế"
-          rules={[{ required: true, message: "Vui lòng nhập số lượng thực tế" }]}
+          rules={[
+            { required: true, message: "Vui lòng nhập số lượng thực tế" },
+            {
+              validator(_, val: unknown) {
+                if (val === null || val === undefined || val === "") {
+                  return Promise.resolve();
+                }
+                const n = Number(val);
+                if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+                  return Promise.reject(
+                    new Error("Số lượng thực tế phải là số nguyên không âm"),
+                  );
+                }
+                return Promise.resolve();
+              },
+            },
+          ]}
         >
           <InputNumber
             min={0}
             step={1}
+            precision={0}
             style={{ width: "100%" }}
             placeholder="0"
           />

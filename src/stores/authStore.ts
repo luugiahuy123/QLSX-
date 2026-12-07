@@ -1,16 +1,9 @@
 import { create } from "zustand";
-import userApiClient from "@/services/api/userApiClient";
 import { authService } from "@/services/authService";
-import type { User, UserModule, UserModuleWithRoles } from "@/types/models";
-
-function safeParse<T>(json: string | null, fallback: T): T {
-  if (!json) return fallback;
-  try {
-    return JSON.parse(json) as T;
-  } catch {
-    return fallback;
-  }
-}
+import { clearQlsxCsrfToken } from "@/services/api/qlsxApiClient";
+import { purgeLegacyAuthStorage } from "@/services/api/userApiClient";
+import type { AuthUserInfoDto, CentralAuthorization } from "@/types/auth";
+import type { Role, User } from "@/types/models";
 
 export function isAdminFlag(v: unknown): boolean {
   return v === true || v === 1 || v === "1";
@@ -20,179 +13,324 @@ export function isFirstPasswordNotChanged(v: unknown): boolean {
   return v === 0 || v === "0" || v === false;
 }
 
+export function resolveFullAccess(
+  authUser: AuthUserInfoDto | null | undefined,
+  authorization: CentralAuthorization | null | undefined,
+): boolean {
+  if (typeof authorization?.hasFullAccess === "boolean") {
+    return authorization.hasFullAccess;
+  }
+  return Boolean(authorization?.isSystemAdmin || authUser?.isSystemAdmin);
+}
+
+export function normalizeRoles(rawRoles: unknown): Role[] {
+  if (!Array.isArray(rawRoles)) return [];
+
+  const result: Role[] = [];
+  rawRoles.forEach((item, index) => {
+    if (typeof item === "string") {
+      const val = item.trim();
+      if (val) {
+        result.push({ id: val, code: val, name: val });
+      }
+      return;
+    }
+
+    if (item && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      const code = String(obj.code ?? obj.roleCode ?? obj.name ?? obj.roleName ?? "").trim();
+      const name = String(obj.name ?? obj.roleName ?? obj.code ?? obj.roleCode ?? "").trim();
+      const rawId = obj.id ?? obj.roleId;
+      const id =
+        typeof rawId === "string" && rawId.trim()
+          ? rawId.trim()
+          : rawId != null && String(rawId).trim()
+            ? String(rawId).trim()
+            : code || name || String(index + 1);
+
+      if (code || name) {
+        result.push({ id, code: code || name, name: name || code });
+      }
+    }
+  });
+
+  return result;
+}
+
+export function extractPermissionCodes(
+  authorization: CentralAuthorization | null | undefined,
+): string[] {
+  if (!authorization) return [];
+  const codes = new Set<string>();
+
+  if (Array.isArray(authorization.permissionCodes)) {
+    for (const c of authorization.permissionCodes) {
+      const clean = String(c ?? "").trim();
+      if (clean) codes.add(clean);
+    }
+  }
+
+  if (Array.isArray(authorization.permissions)) {
+    for (const item of authorization.permissions) {
+      if (typeof item === "string") {
+        const clean = item.trim();
+        if (clean) codes.add(clean);
+      } else if (item && typeof item === "object") {
+        const obj = item as Record<string, unknown>;
+        const clean = String(
+          obj.code ?? obj.permissionCode ?? obj.name ?? "",
+        ).trim();
+        if (clean) codes.add(clean);
+      }
+    }
+  }
+
+  return Array.from(codes);
+}
+
+export function mapAuthToUser(
+  authUser: AuthUserInfoDto,
+  authorization: CentralAuthorization | null,
+): User {
+  const roles = normalizeRoles(authorization?.roles);
+  const msnv =
+    authorization?.employeeCode ||
+    authUser.msnv ||
+    authUser.employeeCode ||
+    authUser.employee_code ||
+    authUser.employeeRef ||
+    authUser.employee_ref ||
+    "";
+  const displayName =
+    authorization?.displayName ||
+    authUser.displayName ||
+    authUser.email ||
+    msnv ||
+    `User #${authUser.userId}`;
+  const isAdmin = resolveFullAccess(authUser, authorization);
+
+  return {
+    id: authUser.userId,
+    name: displayName,
+    full_name: authorization?.displayName ?? authUser.displayName ?? undefined,
+    msnv: msnv || undefined,
+    email: authUser.email || "",
+    is_admin: isAdmin,
+    roles,
+  };
+}
+
 interface AuthState {
-  token: string | null;
-  user: User | null;
+  isAuthenticated: boolean;
+  sessionChecked: boolean;
   meLoaded: boolean;
-  myModules: UserModule[];
-  myModulesLoaded: boolean;
-  myModulesWithRoles: UserModuleWithRoles[] | null;
-  myModulesWithRolesLoaded: boolean;
+  authUser: AuthUserInfoDto | null;
+  authorization: CentralAuthorization | null;
+  testAuthResult: unknown | null;
+  user: User | null;
+  rolesList: Role[];
+  permissionCodeList: string[];
 
-  setToken: (token: string | null) => void;
+  hydrateSession: (opts?: { force?: boolean }) => Promise<boolean>;
+  verifyAndLoadSessionAfterLogin: () => Promise<void>;
   setUser: (user: User | null) => void;
-  setAuth: (token: string | null, user: User | null) => void;
   patchUser: (partial: Partial<User>) => void;
-  loadAuthFromLocalStorage: () => void;
-
-  fetchMe: () => Promise<void>;
-  fetchMyModules: (opts?: { force?: boolean }) => Promise<UserModule[]>;
-  fetchMyModulesWithRoles: (opts?: {
-    force?: boolean;
-  }) => Promise<UserModuleWithRoles[] | null>;
-  refreshAfterPasswordChange: () => Promise<void>;
-  refreshMyAccess: () => Promise<void>;
   logout: () => void;
 
   isAdmin: () => boolean;
+  hasFullAccess: () => boolean;
   hasPermission: (code: string) => boolean;
-  hasModule: (codeOrId: string | number) => boolean;
+  hasRole: (codeOrName: string) => boolean;
+  hasModule: (codeOrId: string) => boolean;
+  permissionCodes: () => string[];
+  roles: () => Role[];
 }
 
+const EMPTY_ROLES: Role[] = [];
+const EMPTY_PERMISSIONS: string[] = [];
+
+let hydratePromise: Promise<boolean> | null = null;
+
 export const useAuthStore = create<AuthState>((set, get) => ({
-  token: localStorage.getItem("auth_token") || null,
-  user: safeParse<User | null>(localStorage.getItem("auth_user"), null),
+  isAuthenticated: false,
+  sessionChecked: false,
   meLoaded: false,
+  authUser: null,
+  authorization: null,
+  testAuthResult: null,
+  user: null,
+  rolesList: EMPTY_ROLES,
+  permissionCodeList: EMPTY_PERMISSIONS,
 
-  myModules: safeParse<UserModule[]>(localStorage.getItem("auth_my_modules"), []),
-  myModulesLoaded: false,
-  myModulesWithRoles: safeParse<UserModuleWithRoles[] | null>(
-    localStorage.getItem("auth_my_modules_roles"),
-    null,
-  ),
-  myModulesWithRolesLoaded: false,
+  hydrateSession: async ({ force = false } = {}) => {
+    if (get().sessionChecked && !force) {
+      return get().isAuthenticated;
+    }
+    if (hydratePromise && !force) {
+      return hydratePromise;
+    }
 
-  setToken: (token) => {
-    if (token) localStorage.setItem("auth_token", token);
-    else localStorage.removeItem("auth_token");
-    set({ token });
+    purgeLegacyAuthStorage();
+
+    hydratePromise = (async () => {
+      try {
+        const meRes = await authService.me();
+        const authUser = meRes.data;
+        if (!authUser || !authUser.userId) {
+          throw new Error("Không nhận được thông tin người dùng từ User Service.");
+        }
+
+        const [testAuthRes, authzRes] = await Promise.all([
+          authService.testQlsxAuth(),
+          authService.getQlsxAuthorization(),
+        ]);
+
+        const authorization = authzRes.data ?? null;
+        const user = mapAuthToUser(authUser, authorization);
+        const rolesList = normalizeRoles(authorization?.roles);
+        const permissionCodeList = extractPermissionCodes(authorization);
+
+        set({
+          isAuthenticated: true,
+          sessionChecked: true,
+          meLoaded: true,
+          authUser,
+          authorization,
+          testAuthResult: testAuthRes.data ?? null,
+          user,
+          rolesList,
+          permissionCodeList,
+        });
+        return true;
+      } catch {
+        set({
+          isAuthenticated: false,
+          sessionChecked: true,
+          meLoaded: true,
+          authUser: null,
+          authorization: null,
+          testAuthResult: null,
+          user: null,
+          rolesList: EMPTY_ROLES,
+          permissionCodeList: EMPTY_PERMISSIONS,
+        });
+        return false;
+      } finally {
+        hydratePromise = null;
+      }
+    })();
+
+    return hydratePromise;
+  },
+
+  verifyAndLoadSessionAfterLogin: async () => {
+    purgeLegacyAuthStorage();
+    try {
+      const meRes = await authService.me();
+      const authUser = meRes.data;
+      if (!authUser || !authUser.userId) {
+        throw new Error("Không lấy được thông tin tài khoản từ /api/Auth/me.");
+      }
+
+      const [testAuthRes, authzRes] = await Promise.all([
+        authService.testQlsxAuth(),
+        authService.getQlsxAuthorization(),
+      ]);
+
+      const authorization = authzRes.data ?? null;
+      const user = mapAuthToUser(authUser, authorization);
+      const rolesList = normalizeRoles(authorization?.roles);
+      const permissionCodeList = extractPermissionCodes(authorization);
+
+      set({
+        isAuthenticated: true,
+        sessionChecked: true,
+        meLoaded: true,
+        authUser,
+        authorization,
+        testAuthResult: testAuthRes.data ?? null,
+        user,
+        rolesList,
+        permissionCodeList,
+      });
+    } catch (err) {
+      set({
+        isAuthenticated: false,
+        sessionChecked: true,
+        meLoaded: true,
+        authUser: null,
+        authorization: null,
+        testAuthResult: null,
+        user: null,
+        rolesList: EMPTY_ROLES,
+        permissionCodeList: EMPTY_PERMISSIONS,
+      });
+      throw err;
+    }
   },
 
   setUser: (user) => {
-    if (user) localStorage.setItem("auth_user", JSON.stringify(user));
-    else localStorage.removeItem("auth_user");
     set({ user });
   },
 
-  setAuth: (token, user) => {
-    get().setToken(token);
-    get().setUser(user);
-  },
-
   patchUser: (partial) => {
-    const curr = get().user || ({} as User);
-    get().setUser({ ...curr, ...partial });
-  },
-
-  loadAuthFromLocalStorage: () => {
-    set({
-      token: localStorage.getItem("auth_token") || null,
-      user: safeParse<User | null>(localStorage.getItem("auth_user"), null),
-      myModules: safeParse<UserModule[]>(
-        localStorage.getItem("auth_my_modules"),
-        [],
-      ),
-      myModulesWithRoles: safeParse<UserModuleWithRoles[] | null>(
-        localStorage.getItem("auth_my_modules_roles"),
-        null,
-      ),
-    });
-  },
-
-  fetchMe: async () => {
-    try {
-      const { data } = await userApiClient.get<User>("/me");
-      get().setUser(data);
-    } catch {
-      get().setUser(null);
-      get().setToken(null);
-    } finally {
-      set({ meLoaded: true });
-    }
-  },
-
-  fetchMyModules: async ({ force = false } = {}) => {
-    if (get().myModulesLoaded && !force) return get().myModules;
-    try {
-      const { data } = await authService.meModules();
-      const list = Array.isArray(data) ? data : [];
-      localStorage.setItem("auth_my_modules", JSON.stringify(list));
-      set({ myModules: list });
-      return list;
-    } finally {
-      set({ myModulesLoaded: true });
-    }
-  },
-
-  fetchMyModulesWithRoles: async ({ force = false } = {}) => {
-    if (get().myModulesWithRolesLoaded && !force) {
-      return get().myModulesWithRoles;
-    }
-    try {
-      const { data } = await authService.meModulesWithRoles();
-      const list = Array.isArray(data) ? data : [];
-      localStorage.setItem("auth_my_modules_roles", JSON.stringify(list));
-      set({ myModulesWithRoles: list });
-      return list;
-    } finally {
-      set({ myModulesWithRolesLoaded: true });
-    }
-  },
-
-  refreshAfterPasswordChange: async () => {
-    set({
-      meLoaded: false,
-      myModulesLoaded: false,
-      myModulesWithRolesLoaded: false,
-    });
-    await get().fetchMe();
-    await Promise.all([
-      get().fetchMyModules({ force: true }),
-      get().fetchMyModulesWithRoles({ force: true }),
-    ]);
-  },
-
-  refreshMyAccess: async () => {
-    set({ myModulesLoaded: false, myModulesWithRolesLoaded: false });
-    await Promise.all([
-      get().fetchMyModules({ force: true }),
-      get().fetchMyModulesWithRoles({ force: true }),
-    ]);
+    const curr = get().user;
+    if (!curr) return;
+    set({ user: { ...curr, ...partial } });
   },
 
   logout: () => {
-    get().setToken(null);
-    get().setUser(null);
-    localStorage.removeItem("auth_my_modules");
-    localStorage.removeItem("auth_my_modules_roles");
+    purgeLegacyAuthStorage();
+    clearQlsxCsrfToken();
+    hydratePromise = null;
     set({
-      meLoaded: false,
-      myModules: [],
-      myModulesLoaded: false,
-      myModulesWithRoles: null,
-      myModulesWithRolesLoaded: false,
+      isAuthenticated: false,
+      sessionChecked: true,
+      meLoaded: true,
+      authUser: null,
+      authorization: null,
+      testAuthResult: null,
+      user: null,
+      rolesList: EMPTY_ROLES,
+      permissionCodeList: EMPTY_PERMISSIONS,
     });
   },
 
-  isAdmin: () => isAdminFlag(get().user?.is_admin),
+  hasFullAccess: () =>
+    resolveFullAccess(get().authUser, get().authorization),
+
+  isAdmin: () => get().hasFullAccess(),
+
+  permissionCodes: () => get().permissionCodeList,
+
+  roles: () => get().rolesList,
 
   hasPermission: (code: string) => {
-    const { user } = get();
-    if (isAdminFlag(user?.is_admin)) return true;
+    if (get().hasFullAccess()) return true;
     const norm = String(code ?? "").trim().toUpperCase();
     if (!norm) return false;
-    const codes = new Set(
-      (user?.modules || [])
-        .map((m) => String(m.code ?? "").trim().toUpperCase())
-        .filter(Boolean),
+    const codes = extractPermissionCodes(get().authorization).map((c) =>
+      c.toUpperCase(),
     );
-    return codes.has(norm);
+    return codes.includes(norm);
+  },
+
+  hasRole: (codeOrName: string) => {
+    const norm = String(codeOrName ?? "").trim().toUpperCase();
+    if (!norm) return false;
+    return normalizeRoles(get().authorization?.roles).some(
+      (r) =>
+        r.code.trim().toUpperCase() === norm ||
+        r.name.trim().toUpperCase() === norm,
+    );
   },
 
   hasModule: (codeOrId) => {
-    if (!codeOrId) return false;
-    return (get().myModules || []).some(
-      (m) => m.code === codeOrId || m.id === Number(codeOrId),
-    );
+    const norm = String(codeOrId ?? "").trim().toUpperCase();
+    if (!norm) return false;
+    const appCode = String(get().authorization?.applicationCode ?? "")
+      .trim()
+      .toUpperCase();
+    return Boolean(appCode && appCode === norm);
   },
 }));

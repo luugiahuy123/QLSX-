@@ -6,23 +6,31 @@ import {
   Modal,
   Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { errorCodeService } from "@/services/errorCodeService";
 import type { ErrorCode } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel } from "@/utils/exportExcel";
 
 export const MaLoiTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const meLoaded = useAuthStore((s) => s.meLoaded);
-  const canAdd = meLoaded && hasPermission("ML-ADD");
-  const canEdit = meLoaded && hasPermission("ML-EDIT");
-  const canDelete = meLoaded && hasPermission("ML-DELETE");
+  const canAdd = hasPermission("error-codes.create");
+  const canEdit = hasPermission("error-codes.update");
+  const canDelete = hasPermission("error-codes.delete");
+  const { menuState, closeMenu, getRowProps } = useTableContextMenu<ErrorCode>();
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -46,9 +54,9 @@ export const MaLoiTab: React.FC = () => {
       );
       setRows(list);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải danh sách mã lỗi",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
@@ -71,7 +79,7 @@ export const MaLoiTab: React.FC = () => {
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm mã lỗi.");
+      showToast.warning("Bạn không có quyền thêm mã lỗi.");
       return;
     }
     setEditing(null);
@@ -81,7 +89,7 @@ export const MaLoiTab: React.FC = () => {
 
   const openEdit = (r: ErrorCode) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa mã lỗi.");
+      showToast.warning("Bạn không có quyền sửa mã lỗi.");
       return;
     }
     setEditing(r);
@@ -100,11 +108,11 @@ export const MaLoiTab: React.FC = () => {
       if (editing) {
         if (!canEdit) return;
         await errorCodeService.update(editing.id, payload);
-        notification.success({ message: "Cập nhật mã lỗi thành công" });
+        showToast.success({ message: "Cập nhật mã lỗi thành công" });
       } else {
         if (!canAdd) return;
         await errorCodeService.create(payload);
-        notification.success({ message: "Thêm mã lỗi thành công" });
+        showToast.success({ message: "Thêm mã lỗi thành công" });
       }
       setModalOpen(false);
       await loadData();
@@ -112,18 +120,18 @@ export const MaLoiTab: React.FC = () => {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu mã lỗi thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!canDelete) {
-      message.warning("Bạn không có quyền xoá mã lỗi.");
+      showToast.warning("Bạn không có quyền xoá mã lỗi.");
       return;
     }
     try {
@@ -132,17 +140,30 @@ export const MaLoiTab: React.FC = () => {
         currentPage * pageSize,
       ).length;
       await errorCodeService.remove(id);
-      notification.success({ message: "Đã xoá mã lỗi" });
+      showToast.success({ message: "Đã xoá mã lỗi" });
       await loadData();
       if (beforeCount === 1 && currentPage > 1) {
         setCurrentPage((p) => p - 1);
       }
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá mã lỗi thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
+  };
+
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows: filtered,
+      sheetName: "Ma loi",
+      fileNamePrefix: "DanhMuc_MaLoi",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        { header: "Mã lỗi", width: 16, value: (r) => r.code },
+        { header: "Dạng lỗi", width: 34, value: (r) => r.name },
+      ],
+    });
   };
 
   const columns: ColumnsType<ErrorCode> = [
@@ -153,22 +174,15 @@ export const MaLoiTab: React.FC = () => {
       align: "center",
       render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
     },
-    { title: "Mã lỗi", dataIndex: "code", width: 180, align: "center" },
-    { title: "Dạng lỗi", dataIndex: "name" },
+    { title: "Mã lỗi", dataIndex: "code", width: "30%", align: "center" },
     {
-      title: "Thao tác",
-      key: "actions",
-      width: 140,
-      align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá mã lỗi này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
+      title: "Dạng lỗi",
+      dataIndex: "name",
+      align: "left",
+      render: (name: string) => (
+        <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          {name}
+        </span>
       ),
     },
   ];
@@ -194,6 +208,13 @@ export const MaLoiTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
           </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={filtered.length === 0}
+          >
+            Xuất Excel
+          </Button>
         </Space>
 
         {canAdd && (
@@ -209,6 +230,7 @@ export const MaLoiTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         pagination={{
           current: currentPage,
           pageSize,
@@ -220,6 +242,36 @@ export const MaLoiTab: React.FC = () => {
             setPageSize(ps);
           },
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: { title: "Xoá mã lỗi này?" },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal
@@ -236,16 +288,22 @@ export const MaLoiTab: React.FC = () => {
           <Form.Item
             name="code"
             label="Mã lỗi"
-            rules={[{ required: true, message: "Vui lòng nhập mã lỗi" }]}
+            rules={[
+              { required: true, whitespace: true, message: "Vui lòng nhập mã lỗi" },
+              { max: 50, message: "Mã lỗi tối đa 50 ký tự" },
+            ]}
           >
-            <Input placeholder="VD: 01A, 10B..." />
+            <Input maxLength={50} placeholder="VD: 01A, 10B..." />
           </Form.Item>
           <Form.Item
             name="name"
             label="Dạng lỗi (tên lỗi)"
-            rules={[{ required: true, message: "Vui lòng nhập dạng lỗi" }]}
+            rules={[
+              { required: true, whitespace: true, message: "Vui lòng nhập dạng lỗi" },
+              { max: 255, message: "Dạng lỗi tối đa 255 ký tự" },
+            ]}
           >
-            <Input placeholder="VD: Nứt, Bề mặt bám bẩn..." />
+            <Input maxLength={255} placeholder="VD: Nứt, Bề mặt bám bẩn..." />
           </Form.Item>
         </Form>
       </Modal>

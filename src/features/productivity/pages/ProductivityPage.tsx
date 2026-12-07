@@ -1,46 +1,41 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   DatePicker,
   Input,
-  Progress,
   Select,
   Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
+  DeleteOutlined,
   DownloadOutlined,
+  EditOutlined,
   PlusOutlined,
   ReloadOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
+import { LineChart } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import * as XLSX from "xlsx";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
-import { standardCoefficientService } from "@/services/standardCoefficientService";
-import { layoutCoefficientService } from "@/services/layoutCoefficientService";
 import {
   productivityEntryService,
-  type SaveCalcsBulkRow,
+  type ProductivityEntryQueryParams,
+  type SaveCalcsFilteredPayload,
 } from "@/services/productivityEntryService";
 import type { ProductivityEntry, Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
+import { extractQlsxMutationError } from "@/utils/errors";
 import { PageHeader } from "@/components/common/PageHeader";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
-import {
-  computeLayoutQtyRounded,
-  computeStandardQty,
-  toCode,
-  toIntOrNull,
-  toLayoutKey,
-} from "../utils/productivityCalc";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
 import {
   ProductivityIssuesPanel,
   type ProductivityIssueRow,
@@ -50,11 +45,6 @@ import { ImportExcelModal } from "../components/ImportExcelModal";
 
 const { RangePicker } = DatePicker;
 
-interface EnrichedEntry extends ProductivityEntry {
-  _prod_ts: number;
-  _std_coefficient: number | null;
-}
-
 function fmtInt(v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   const n = Number(v);
@@ -62,296 +52,188 @@ function fmtInt(v: unknown): string {
   return Math.round(n).toLocaleString("vi-VN");
 }
 
-function coerceDay(v: unknown): dayjs.Dayjs | null {
-  if (!v) return null;
-  const d = dayjs(String(v));
-  return d.isValid() ? d : null;
+function toRoundedOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n) : null;
 }
 
 export const ProductivityPage: React.FC = () => {
-  const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("DLNS-ADD");
-  const canEdit = hasPermission("DLNS-EDIT");
-  const canDelete = hasPermission("DLNS-DELETE");
+  const canView = hasPermission("productivity-entries.view");
+  const canAdd = hasPermission("productivity-entries.create");
+  const canEdit = hasPermission("productivity-entries.update");
+  const canDelete = hasPermission("productivity-entries.delete");
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<ProductivityEntry>();
 
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [stdCoeffMap, setStdCoeffMap] = useState<Map<string, number>>(
-    () => new Map(),
-  );
-  const [layoutRatioMap, setLayoutRatioMap] = useState<Map<string, number>>(
-    () => new Map(),
-  );
 
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(() => [
     dayjs().startOf("month"),
     dayjs().endOf("month"),
   ]);
-  const [workshopId, setWorkshopId] = useState<number | undefined>();
-  const [teamId, setTeamId] = useState<number | undefined>();
+  const [workshopId, setWorkshopId] = useState<string | undefined>();
+  const [teamId, setTeamId] = useState<string | undefined>();
   const [orderNo, setOrderNo] = useState("");
   const [itemCode, setItemCode] = useState("");
   const [createdByName, setCreatedByName] = useState("");
 
-  const [entries, setEntries] = useState<EnrichedEntry[]>([]);
+  const [entries, setEntries] = useState<ProductivityEntry[]>([]);
+  const [stdMissingList, setStdMissingList] = useState<ProductivityIssueRow[]>(
+    [],
+  );
+  const [layoutIssueList, setLayoutIssueList] = useState<ProductivityIssueRow[]>(
+    [],
+  );
   const [loading, setLoading] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState<{
-    done: number;
-    total: number;
-  } | null>(null);
+  const [savingFiltered, setSavingFiltered] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(50);
+  const [total, setTotal] = useState(0);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ProductivityEntry | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
+  const hasMountedRef = useRef(false);
+
   const workshopMap = useMemo(
-    () => new Map(workshops.map((w) => [Number(w.id), w])),
+    () => new Map(workshops.map((w) => [String(w.id), w])),
     [workshops],
   );
   const teamMap = useMemo(
-    () => new Map(teams.map((t) => [Number(t.id), t])),
+    () => new Map(teams.map((t) => [String(t.id), t])),
     [teams],
   );
 
+  const buildFilterParams = useCallback((): SaveCalcsFilteredPayload => {
+    const params: SaveCalcsFilteredPayload = {};
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      params.date_from = dateRange[0].format("YYYY-MM-DD");
+      params.date_to = dateRange[1].format("YYYY-MM-DD");
+    }
+    if (workshopId !== undefined) params.workshop_id = workshopId;
+    if (teamId !== undefined) params.team_id = teamId;
+    if (orderNo.trim()) params.order_no = orderNo.trim();
+    if (itemCode.trim()) params.item_code = itemCode.trim();
+    if (createdByName.trim()) params.created_by_name = createdByName.trim();
+    return params;
+  }, [dateRange, workshopId, teamId, orderNo, itemCode, createdByName]);
+
   const loadMasterData = useCallback(async () => {
-    const [wsList, teamList, stdList, layoutList] = await Promise.all([
+    const [wsList, teamList] = await Promise.all([
       workshopService.listAll(),
       teamService.listAll(),
-      standardCoefficientService.listAll(),
-      layoutCoefficientService.listAll(),
     ]);
     setWorkshops(wsList);
     setTeams(teamList);
-
-    const nextStd = new Map<string, number>();
-    for (const r of stdList) {
-      const code = toCode(r.item_code);
-      const coef = Number(r.coefficient);
-      if (code && Number.isFinite(coef)) {
-        nextStd.set(code, coef);
-      }
-    }
-    setStdCoeffMap(nextStd);
-
-    const nextLayout = new Map<string, number>();
-    for (const r of layoutList) {
-      const k11 = toLayoutKey(r.item_code);
-      const ratio = Number(r.layout_ratio);
-      if (k11 && r.layout_ratio != null && Number.isFinite(ratio)) {
-        nextLayout.set(k11, ratio);
-      }
-    }
-    setLayoutRatioMap(nextLayout);
-    return { nextStd };
   }, []);
 
   const fetchEntries = useCallback(
-    async (stdOverride?: Map<string, number>) => {
+    async (targetPage = currentPage, targetSize = pageSize) => {
+      if (!canView) return;
       setLoading(true);
       try {
-        const activeStd = stdOverride ?? stdCoeffMap;
-        const params: Record<string, unknown> = {
-          _ts: Date.now(),
+        const filters = buildFilterParams();
+        const queryParams: ProductivityEntryQueryParams = {
+          ...filters,
+          page: targetPage,
+          per_page: targetSize,
         };
-        if (dateRange && dateRange[0] && dateRange[1]) {
-          params.date_from = dateRange[0].format("YYYY-MM-DD");
-          params.date_to = dateRange[1].format("YYYY-MM-DD");
+
+        const [listRes, issuesRes] = await Promise.all([
+          productivityEntryService.list(queryParams),
+          productivityEntryService
+            .getIssues(filters)
+            .catch(() => ({ missing_standard: [], layout_issues: [] })),
+        ]);
+
+        const payload = listRes.data;
+        if (Array.isArray(payload)) {
+          setEntries(payload);
+          setTotal(payload.length);
+          setCurrentPage(targetPage);
+        } else {
+          const list = Array.isArray(payload?.data) ? payload.data : [];
+          const totalVal = Number(
+            payload?.total ?? payload?.meta?.total ?? list.length,
+          );
+          const currentVal = Number(
+            payload?.current_page ?? payload?.meta?.current_page ?? targetPage,
+          );
+          const lastVal = Number(
+            payload?.last_page ??
+              payload?.meta?.last_page ??
+              Math.max(1, Math.ceil(totalVal / Math.max(1, targetSize))),
+          );
+
+          if (list.length === 0 && totalVal > 0 && currentVal > lastVal) {
+            await fetchEntries(lastVal, targetSize);
+            return;
+          }
+
+          setEntries(list);
+          setTotal(totalVal);
+          setCurrentPage(currentVal);
         }
-        if (workshopId !== undefined) params.workshop_id = workshopId;
-        if (teamId !== undefined) params.team_id = teamId;
-        if (orderNo.trim()) params.order_no = orderNo.trim();
-        if (itemCode.trim()) params.item_code = itemCode.trim();
-        if (createdByName.trim()) params.created_by_name = createdByName.trim();
 
-        const raw = await productivityEntryService.listAll(params);
-        const enriched: EnrichedEntry[] = raw.map((row) => {
-          const d = coerceDay(row.production_date);
-          const coe = activeStd.get(toCode(row.item_code));
-          const computedStd = computeStandardQty(row.qty_actual, coe);
-          return {
-            ...row,
-            _prod_ts: d ? d.valueOf() : 0,
-            _std_coefficient: coe ?? null,
-            qty_standard_product:
-              computedStd ??
-              (row.qty_standard_product != null
-                ? Number(row.qty_standard_product)
-                : null),
-          };
-        });
-
-        enriched.sort((a, b) => {
-          if (b._prod_ts !== a._prod_ts) return b._prod_ts - a._prod_ts;
-          return Number(b.id) - Number(a.id);
-        });
-        setEntries(enriched);
-        setCurrentPage(1);
+        setStdMissingList(issuesRes.missing_standard);
+        setLayoutIssueList(issuesRes.layout_issues);
       } catch (err) {
-        notification.error({
+        showToast.error({
           message: "Không thể tải dữ liệu năng suất",
-          description: extractAxiosErrorMessage(err),
+          description: extractQlsxMutationError(err),
         });
       } finally {
         setLoading(false);
       }
     },
-    [
-      stdCoeffMap,
-      dateRange,
-      workshopId,
-      teamId,
-      orderNo,
-      itemCode,
-      createdByName,
-    ],
+    [canView, currentPage, pageSize, buildFilterParams],
   );
 
   useEffect(() => {
+    if (!canView) return;
     loadMasterData()
-      .then(({ nextStd }) => fetchEntries(nextStd))
+      .then(() => fetchEntries(1, pageSize))
       .catch((err) => {
-        notification.error({
+        showToast.error({
           message: "Không thể tải dữ liệu danh mục",
-          description: extractAxiosErrorMessage(err),
+          description: extractQlsxMutationError(err),
         });
+      })
+      .finally(() => {
+        hasMountedRef.current = true;
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canView]);
 
   useEffect(() => {
-    if (workshops.length > 0 || teams.length > 0) {
-      fetchEntries();
-    }
+    if (!canView || !hasMountedRef.current) return;
+    const timer = window.setTimeout(() => {
+      fetchEntries(1, pageSize);
+    }, 300);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, workshopId, teamId, orderNo, itemCode, createdByName]);
-
-  const filtered = useMemo(() => {
-    const startTs = dateRange?.[0]?.startOf("day").valueOf() ?? null;
-    const endTs = dateRange?.[1]?.endOf("day").valueOf() ?? null;
-    const oq = orderNo.trim().toLowerCase();
-    const iq = itemCode.trim().toLowerCase();
-    const cq = createdByName.trim().toLowerCase();
-
-    return entries.filter((r) => {
-      if (startTs !== null && endTs !== null) {
-        if (r._prod_ts < startTs || r._prod_ts > endTs) return false;
-      }
-      if (workshopId !== undefined && Number(r.workshop_id) !== Number(workshopId)) {
-        return false;
-      }
-      if (teamId !== undefined && Number(r.team_id) !== Number(teamId)) {
-        return false;
-      }
-      if (oq && !String(r.order_no ?? "").toLowerCase().includes(oq)) {
-        return false;
-      }
-      if (iq && !String(r.item_code ?? "").toLowerCase().includes(iq)) {
-        return false;
-      }
-      if (cq && !String(r.created_by_name ?? "").toLowerCase().includes(cq)) {
-        return false;
-      }
-      return true;
-    });
-  }, [
-    entries,
-    dateRange,
-    workshopId,
-    teamId,
-    orderNo,
-    itemCode,
-    createdByName,
-  ]);
-
-  const { stdMissingList, layoutIssueList } = useMemo(() => {
-    const stdMissing: ProductivityIssueRow[] = [];
-    const layoutIssues: ProductivityIssueRow[] = [];
-
-    for (const r of filtered) {
-      if (!Number.isFinite(Number(r._std_coefficient))) {
-        stdMissing.push({
-          item_code: r.item_code,
-          _std_coefficient: r._std_coefficient,
-          qty_actual: r.qty_actual,
-          qty_layout_output: r.qty_layout_output,
-        });
-      }
-
-      const key11 = toLayoutKey(r.item_code);
-      const ratio = layoutRatioMap.get(key11);
-      const saved =
-        r.qty_layout_output == null ? NaN : Number(r.qty_layout_output);
-      if (ratio === undefined || !Number.isFinite(Number(ratio))) {
-        layoutIssues.push({
-          item_code: r.item_code,
-          layout_key11: key11,
-          ratio: null,
-          reason: "Thiếu hệ số layout",
-          _std_coefficient: r._std_coefficient,
-          qty_actual: r.qty_actual,
-          qty_layout_output: r.qty_layout_output,
-        });
-      } else if (Number.isFinite(saved) && saved === 0) {
-        layoutIssues.push({
-          item_code: r.item_code,
-          layout_key11: key11,
-          ratio,
-          reason: "SL theo SP Layout = 0",
-          _std_coefficient: r._std_coefficient,
-          qty_actual: r.qty_actual,
-          qty_layout_output: r.qty_layout_output,
-        });
-      }
-    }
-
-    return { stdMissingList: stdMissing, layoutIssueList: layoutIssues };
-  }, [filtered, layoutRatioMap]);
+  }, [canView, dateRange, workshopId, teamId, orderNo, itemCode, createdByName]);
 
   const filteredTeams = useMemo(() => {
     if (workshopId === undefined) return teams;
-    return teams.filter((t) => Number(t.workshop_id) === Number(workshopId));
+    return teams.filter((t) => String(t.workshop_id) === String(workshopId));
   }, [teams, workshopId]);
 
-  const computeRowCalcs = (row: EnrichedEntry) => {
-    const qtyBySet = Number(row.qty_actual ?? 0);
-    const coe = stdCoeffMap.get(toCode(row.item_code));
-    const qtyStd = toIntOrNull(computeStandardQty(qtyBySet, coe));
-    const layoutCalc = computeLayoutQtyRounded(
-      qtyBySet,
-      layoutRatioMap.get(toLayoutKey(row.item_code)),
-    );
-    return {
-      qty_actual: qtyBySet,
-      qty_standard_product: qtyStd,
-      qty_layout_output: layoutCalc.value,
-      layoutReason: layoutCalc.reason,
-    };
-  };
-
-  const handleSaveOneCalcs = async (row: EnrichedEntry) => {
-    const calc = computeRowCalcs(row);
-    if (calc.layoutReason) {
-      message.warning(
-        `Mã ${row.item_code}: ${calc.layoutReason} (lưu giá trị rỗng cho Layout).`,
-      );
-    }
+  const handleSaveOneCalcs = async (row: ProductivityEntry) => {
     try {
-      await productivityEntryService.saveCalcs(row.id, {
-        qty_actual: calc.qty_actual,
-        qty_standard_product: calc.qty_standard_product,
-        qty_layout_output: calc.qty_layout_output,
-      });
-      notification.success({ message: "Đã tính & lưu dòng dữ liệu" });
-      await fetchEntries();
+      await productivityEntryService.saveCalcs(row.id);
+      showToast.success({ message: "Đã tính & lưu dòng dữ liệu" });
+      await fetchEntries(currentPage, pageSize);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Lưu tính toán thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
   };
@@ -359,95 +241,78 @@ export const ProductivityPage: React.FC = () => {
   const saveAllEnabled = Boolean(dateRange && dateRange[0] && dateRange[1]);
 
   const handleSaveAllCalcs = async () => {
-    if (!saveAllEnabled || filtered.length === 0) return;
-    let warnCount = 0;
-    const compact: SaveCalcsBulkRow[] = filtered.map((r) => {
-      const calc = computeRowCalcs(r);
-      if (calc.layoutReason) warnCount++;
-      return {
-        id: r.id,
-        qty_actual: calc.qty_actual,
-        qty_standard_product: calc.qty_standard_product,
-        qty_layout_output: calc.qty_layout_output,
-      };
-    });
-
-    if (warnCount > 0) {
-      message.warning(
-        `Có ${warnCount} dòng thiếu/lỗi hệ số layout (sẽ lưu qty_layout_output = null).`,
-      );
-    }
-
-    setBulkProgress({ done: 0, total: compact.length });
+    if (!saveAllEnabled || total === 0) return;
+    setSavingFiltered(true);
     try {
-      await productivityEntryService.saveCalcsBulkChunked(
-        compact,
-        300,
-        (p) => setBulkProgress({ done: p.done, total: p.total }),
+      const { data } = await productivityEntryService.saveCalcsFiltered(
+        buildFilterParams(),
       );
-      notification.success({
-        message: `Đã tính & lưu hàng loạt ${compact.length} dòng`,
+      const updated = data?.updated ?? 0;
+      const missingStd = data?.missing_standard_count ?? 0;
+      const missingLayout = data?.missing_layout_count ?? 0;
+      const extraNote =
+        missingStd > 0 || missingLayout > 0
+          ? ` (Thiếu HS chuẩn: ${missingStd}, thiếu HS layout: ${missingLayout})`
+          : "";
+      showToast.success({
+        message: `Đã tính & lưu ${updated} dòng theo bộ lọc${extraNote}`,
       });
-      await fetchEntries();
+      await fetchEntries(currentPage, pageSize);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Lưu hàng loạt thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
-      setBulkProgress(null);
+      setSavingFiltered(false);
     }
   };
 
   const handleModalSubmit = async (payload: {
     production_date: string;
-    workshop_id: number;
-    team_id: number;
+    workshop_id: string;
+    team_id: string;
     order_no: string;
     item_code: string;
     qty_actual: number;
   }) => {
     setSubmitting(true);
     try {
-      const body = {
-        ...payload,
-        created_by_name: user?.name || "",
-      };
       if (editing) {
-        await productivityEntryService.update(editing.id, body);
-        notification.success({ message: "Cập nhật năng suất thành công" });
+        await productivityEntryService.update(editing.id, payload);
+        showToast.success({ message: "Cập nhật năng suất thành công" });
       } else {
-        await productivityEntryService.create(body);
-        notification.success({ message: "Thêm dữ liệu năng suất thành công" });
+        await productivityEntryService.create(payload);
+        showToast.success({ message: "Thêm dữ liệu năng suất thành công" });
       }
       setModalOpen(false);
-      await fetchEntries();
+      await fetchEntries(editing ? currentPage : 1, pageSize);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Lưu dữ liệu thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     try {
       await productivityEntryService.remove(id);
-      notification.success({ message: "Đã xoá bản ghi năng suất" });
-      await fetchEntries();
+      showToast.success({ message: "Đã xoá bản ghi năng suất" });
+      await fetchEntries(currentPage, pageSize);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá bản ghi thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
   };
 
   const handleExportExcel = () => {
     if (!dateRange || !dateRange[0] || !dateRange[1]) {
-      message.warning("Vui lòng chọn khoảng ngày trước khi xuất Excel.");
+      showToast.warning("Vui lòng chọn khoảng ngày trước khi xuất Excel.");
       return;
     }
 
@@ -457,10 +322,10 @@ export const ProductivityPage: React.FC = () => {
     const tSuffix = teamId !== undefined ? `-T${teamId}` : "";
     const baseName = `Nang_suat_${fromYmd}_to_${toYmd}${wSuffix}${tSuffix}`;
 
-    const exportRows = filtered.map((r) => {
+    const exportRows = entries.map((r) => {
       const wsName =
-        r.workshop?.name || workshopMap.get(Number(r.workshop_id))?.name || "";
-      const tmName = r.team?.name || teamMap.get(Number(r.team_id))?.name || "";
+        r.workshop?.name || workshopMap.get(String(r.workshop_id))?.name || "";
+      const tmName = r.team?.name || teamMap.get(String(r.team_id))?.name || "";
       return {
         ID: r.id,
         Ngày: r.production_date
@@ -471,21 +336,9 @@ export const ProductivityPage: React.FC = () => {
         "Đơn hàng": r.order_no || "",
         "Mã hàng": r.item_code || "",
         "SL thực tế": Number(r.qty_actual ?? 0),
-        "SL quy đổi bộ → cái":
-          r.qty_actual_converted != null &&
-          Number.isFinite(Number(r.qty_actual_converted))
-            ? Math.round(Number(r.qty_actual_converted))
-            : null,
-        "SL theo SP chuẩn":
-          r.qty_standard_product != null &&
-          Number.isFinite(Number(r.qty_standard_product))
-            ? Math.round(Number(r.qty_standard_product))
-            : null,
-        "SL theo SP Layout (hiển thị)":
-          r.qty_layout_output != null &&
-          Number.isFinite(Number(r.qty_layout_output))
-            ? Math.round(Number(r.qty_layout_output))
-            : null,
+        "SL quy đổi bộ → cái": toRoundedOrNull(r.qty_actual_converted),
+        "SL theo SP chuẩn": toRoundedOrNull(r.qty_standard_product),
+        "SL theo SP Layout (hiển thị)": toRoundedOrNull(r.qty_layout_output),
         "Người tạo": r.created_by_name || "",
         "Ngày tạo": r.created_at
           ? dayjs(r.created_at).format("YYYY-MM-DD HH:mm:ss")
@@ -522,7 +375,7 @@ export const ProductivityPage: React.FC = () => {
     }
   };
 
-  const columns: ColumnsType<EnrichedEntry> = [
+  const columns: ColumnsType<ProductivityEntry> = [
     {
       title: "STT",
       key: "stt",
@@ -542,14 +395,14 @@ export const ProductivityPage: React.FC = () => {
       key: "workshop",
       width: 140,
       render: (_, r) =>
-        r.workshop?.name || workshopMap.get(Number(r.workshop_id))?.name || "—",
+        r.workshop?.name || workshopMap.get(String(r.workshop_id))?.name || "—",
     },
     {
       title: "Tổ",
       key: "team",
       width: 150,
       render: (_, r) =>
-        r.team?.name || teamMap.get(Number(r.team_id))?.name || "—",
+        r.team?.name || teamMap.get(String(r.team_id))?.name || "—",
     },
     { title: "Đơn hàng", dataIndex: "order_no", width: 130, align: "center" },
     { title: "Mã hàng", dataIndex: "item_code", width: 170 },
@@ -603,41 +456,39 @@ export const ProductivityPage: React.FC = () => {
       render: (v: string | null) =>
         v ? dayjs(v).format("DD/MM/YYYY HH:mm") : "—",
     },
-    {
-      title: "Thao tác",
-      key: "actions",
-      width: 140,
-      align: "center",
-      fixed: "right",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showCompute={canEdit}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá dòng năng suất này?"
-          onCompute={() => handleSaveOneCalcs(record)}
-          onEdit={() => {
-            setEditing(record);
-            setModalOpen(true);
-          }}
-          onDelete={() => handleDelete(record.id)}
-        />
-      ),
-    },
   ];
+
+  if (!canView) {
+    return (
+      <div className="vg-page-shell">
+        <PageHeader
+          title="Dữ liệu năng suất"
+          subtitle="Theo dõi sản lượng thực tế, quy đổi sản phẩm chuẩn và layout theo tổ sản xuất"
+          icon={<LineChart size={20} />}
+        />
+        <Card className="vg-card">
+          <Alert
+            type="warning"
+            showIcon
+            message="Bạn không có quyền xem dữ liệu năng suất (PRODUCTIVITY-ENTRIES.VIEW)."
+          />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="vg-page-shell">
       <PageHeader
         title="Dữ liệu năng suất"
         subtitle="Theo dõi sản lượng thực tế, quy đổi sản phẩm chuẩn và layout theo tổ sản xuất"
+        icon={<LineChart size={20} />}
         actions={
           <Space wrap>
             <Button
               icon={<DownloadOutlined />}
               onClick={handleExportExcel}
-              disabled={!saveAllEnabled || filtered.length === 0}
+              disabled={!saveAllEnabled || entries.length === 0}
             >
               Xuất Excel
             </Button>
@@ -645,8 +496,8 @@ export const ProductivityPage: React.FC = () => {
               <Button
                 icon={<CalculatorOutlined />}
                 onClick={handleSaveAllCalcs}
-                disabled={!saveAllEnabled || filtered.length === 0 || Boolean(bulkProgress)}
-                loading={Boolean(bulkProgress)}
+                disabled={!saveAllEnabled || total === 0 || savingFiltered}
+                loading={savingFiltered}
               >
                 Lưu tính toán hàng loạt
               </Button>
@@ -675,20 +526,6 @@ export const ProductivityPage: React.FC = () => {
         }
       />
 
-      {bulkProgress && (
-        <Card className="vg-card" size="small">
-          <div style={{ marginBottom: 4, fontSize: 13 }}>
-            Đang lưu tính toán: {bulkProgress.done}/{bulkProgress.total} dòng
-          </div>
-          <Progress
-            percent={Math.round(
-              (bulkProgress.done / Math.max(1, bulkProgress.total)) * 100,
-            )}
-            status="active"
-          />
-        </Card>
-      )}
-
       <Card className="vg-card" size="small">
         <div className="vg-filter-bar">
           <div className="vg-filter-field">
@@ -714,8 +551,8 @@ export const ProductivityPage: React.FC = () => {
               onChange={(wid) => {
                 setWorkshopId(wid);
                 if (wid !== undefined && teamId !== undefined) {
-                  const t = teams.find((x) => Number(x.id) === Number(teamId));
-                  if (t && Number(t.workshop_id) !== Number(wid)) {
+                  const t = teams.find((x) => String(x.id) === String(teamId));
+                  if (t && String(t.workshop_id) !== String(wid)) {
                     setTeamId(undefined);
                   }
                 }
@@ -738,7 +575,7 @@ export const ProductivityPage: React.FC = () => {
               onChange={(tid) => {
                 setTeamId(tid);
                 if (tid !== undefined) {
-                  const t = teams.find((x) => Number(x.id) === Number(tid));
+                  const t = teams.find((x) => String(x.id) === String(tid));
                   if (t?.workshop_id) setWorkshopId(t.workshop_id);
                 }
               }}
@@ -781,7 +618,7 @@ export const ProductivityPage: React.FC = () => {
           </div>
           <Button
             icon={<ReloadOutlined />}
-            onClick={() => fetchEntries()}
+            onClick={() => fetchEntries(currentPage, pageSize)}
             loading={loading}
           >
             Tải lại
@@ -795,26 +632,68 @@ export const ProductivityPage: React.FC = () => {
       />
 
       <Card className="vg-card" styles={{ body: { padding: 12 } }}>
-        <Table<EnrichedEntry>
+        <Table<ProductivityEntry>
           rowKey="id"
           size="middle"
           loading={loading}
           columns={columns}
-          dataSource={filtered}
+          dataSource={entries}
+          onRow={getRowProps}
           scroll={{ x: 1650 }}
           pagination={{
             current: currentPage,
             pageSize,
+            total,
             showSizeChanger: true,
-            pageSizeOptions: ["10", "20", "50", "100"],
+            pageSizeOptions: ["20", "50", "100", "200", "500"],
             showTotal: (t) => `Tổng ${t} bản ghi`,
             onChange: (p, ps) => {
-              setCurrentPage(p);
+              const resolvedPage = ps !== pageSize ? 1 : p;
               setPageSize(ps);
+              fetchEntries(resolvedPage, ps);
             },
           }}
         />
       </Card>
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "compute",
+                  label: "Tính & Lưu tính toán",
+                  icon: <CalculatorOutlined style={{ color: "#2563eb" }} />,
+                  onClick: () => handleSaveOneCalcs(record),
+                },
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => {
+                    setEditing(record);
+                    setModalOpen(true);
+                  },
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: { title: "Xoá dòng năng suất này?" },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
+      />
 
       <ProductivityModal
         open={modalOpen}
@@ -831,7 +710,7 @@ export const ProductivityPage: React.FC = () => {
         onCancel={() => setImportOpen(false)}
         onSuccess={() => {
           setImportOpen(false);
-          fetchEntries();
+          fetchEntries(1, pageSize);
         }}
       />
     </div>

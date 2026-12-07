@@ -12,12 +12,14 @@ import {
   Table,
   Tag,
   Typography,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
@@ -28,12 +30,15 @@ import {
   layoutCoefficientService,
   type GenerateFromSPreviewItem,
   type GenerateFromSPreviewResponse,
+  type LayoutCoefficientRequest,
 } from "@/services/layoutCoefficientService";
 import { standardProductAreaService } from "@/services/standardProductAreaService";
 import type { LayoutCoefficient } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 import { canEditLayoutDimensions } from "../utils/layoutCoeffRules";
 
 const { Title, Text } = Typography;
@@ -79,11 +84,15 @@ interface LayoutFormValues {
 
 export const LayoutCoeffTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("HSL-ADD");
-  const canEdit = hasPermission("HSL-EDIT");
-  const canDelete = hasPermission("HSL-DELETE");
+  const canView = hasPermission("layout-coefficients.view");
+  const canAdd = hasPermission("layout-coefficients.create");
+  const canEdit = hasPermission("layout-coefficients.update");
+  const canDelete = hasPermission("layout-coefficients.delete");
+  const canApplyGenerate = canAdd && canEdit;
 
   const [loading, setLoading] = useState(false);
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<LayoutCoefficient>();
   const [submitting, setSubmitting] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [rows, setRows] = useState<LayoutCoefficient[]>([]);
@@ -122,9 +131,9 @@ export const LayoutCoeffTab: React.FC = () => {
       );
       setRows(list);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải hệ số layout",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
@@ -147,7 +156,7 @@ export const LayoutCoeffTab: React.FC = () => {
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm hệ số layout.");
+      showToast.warning("Bạn không có quyền thêm hệ số layout.");
       return;
     }
     setEditing(null);
@@ -157,16 +166,21 @@ export const LayoutCoeffTab: React.FC = () => {
 
   const openEdit = (r: LayoutCoefficient) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa hệ số layout.");
+      showToast.warning("Bạn không có quyền sửa hệ số layout.");
       return;
     }
     setEditing(r);
     form.setFieldsValue({
       item_code: r.item_code,
-      L: r.L != null ? Number(r.L) : null,
-      W: r.W != null ? Number(r.W) : null,
-      H: r.H != null ? Number(r.H) : null,
-      coefficient: r.coefficient != null ? Number(r.coefficient) : null,
+      L: r.L !== null && r.L !== undefined && r.L !== "" ? Number(r.L) : null,
+      W: r.W !== null && r.W !== undefined && r.W !== "" ? Number(r.W) : null,
+      H: r.H !== null && r.H !== undefined && r.H !== "" ? Number(r.H) : null,
+      coefficient:
+        r.coefficient !== null &&
+        r.coefficient !== undefined &&
+        r.coefficient !== ""
+          ? Number(r.coefficient)
+          : null,
     });
     setModalOpen(true);
   };
@@ -177,22 +191,29 @@ export const LayoutCoeffTab: React.FC = () => {
       const itemCode = String(values.item_code ?? "").trim().toUpperCase();
       const allowDims = canEditLayoutDimensions(itemCode);
 
-      const payload: Record<string, unknown> = { item_code: itemCode };
-      if (allowDims) {
-        payload.l = toNum3OrNull(values.L);
-        payload.w = toNum3OrNull(values.W);
-        payload.h = toNum3OrNull(values.H);
-      } else {
-        payload.coefficient = toDec4OrNull(values.coefficient);
-      }
+      const payload: LayoutCoefficientRequest = allowDims
+        ? {
+            item_code: itemCode,
+            L: toNum3OrNull(values.L),
+            W: toNum3OrNull(values.W),
+            H: toNum3OrNull(values.H),
+            coefficient: null,
+          }
+        : {
+            item_code: itemCode,
+            L: editing ? toNum3OrNull(editing.L) : null,
+            W: editing ? toNum3OrNull(editing.W) : null,
+            H: editing ? toNum3OrNull(editing.H) : null,
+            coefficient: toDec4OrNull(values.coefficient),
+          };
 
       setSubmitting(true);
       if (editing) {
         await layoutCoefficientService.update(editing.id, payload);
-        notification.success({ message: "Cập nhật hệ số layout thành công" });
+        showToast.success({ message: "Cập nhật hệ số layout thành công" });
       } else {
         await layoutCoefficientService.create(payload);
-        notification.success({ message: "Thêm hệ số layout thành công" });
+        showToast.success({ message: "Thêm hệ số layout thành công" });
       }
       setModalOpen(false);
       await fetchAll();
@@ -200,72 +221,113 @@ export const LayoutCoeffTab: React.FC = () => {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu hệ số layout thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!canDelete) return;
+  const handleDelete = async (id: string) => {
+    if (!canDelete) {
+      showToast.warning("Bạn không có quyền xoá hệ số layout.");
+      return;
+    }
     try {
       await layoutCoefficientService.remove(id);
-      notification.success({ message: "Đã xoá hệ số layout" });
+      showToast.success({ message: "Đã xoá hệ số layout" });
       await fetchAll();
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá hệ số layout thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
   };
 
-  const handleCalcCoefficient = async () => {
-    setActionLoading(true);
-    try {
-      const res = await layoutCoefficientService.calcCoefficient();
-      notification.success({
-        message: "Đã tính Diện tích sản phẩm chuẩn",
-        description:
-          res?.message ||
-          (res?.updated != null ? `Đã cập nhật ${res.updated} bản ghi.` : ""),
-      });
-      await fetchAll();
-    } catch (err) {
-      notification.error({
-        message: "Tính diện tích sản phẩm chuẩn thất bại",
-        description: extractAxiosErrorMessage(err),
-      });
-    } finally {
-      setActionLoading(false);
+  const handleCalcCoefficient = () => {
+    if (!canEdit) {
+      showToast.warning("Bạn không có quyền tính diện tích sản phẩm.");
+      return;
     }
+    Modal.confirm({
+      title: "Xác nhận tính diện tích sản phẩm hàng loạt?",
+      content:
+        "Hệ thống sẽ tính lại Diện tích sản phẩm cho các mã có kích thước L và W > 0 (không làm thay đổi Hệ số layout).",
+      okText: "Thực hiện",
+      cancelText: "Huỷ",
+      onOk: async () => {
+        setActionLoading(true);
+        try {
+          const res = await layoutCoefficientService.calcCoefficient();
+          showToast.success({
+            message: "Đã tính Diện tích sản phẩm chuẩn",
+            description:
+              res?.message ||
+              (res?.updated != null
+                ? `Đã cập nhật ${res.updated} bản ghi.`
+                : ""),
+          });
+          await fetchAll();
+        } catch (err) {
+          showToast.error({
+            message: "Tính diện tích sản phẩm chuẩn thất bại",
+            description: extractQlsxMutationError(err),
+          });
+        } finally {
+          setActionLoading(false);
+        }
+      },
+    });
   };
 
-  const handleRecalculate = async () => {
-    setActionLoading(true);
-    try {
-      const res = await layoutCoefficientService.recalculate({});
-      notification.success({
-        message: "Đã tính lại hệ số layout",
-        description:
-          res?.message ||
-          (res?.updated != null ? `Đã cập nhật ${res.updated} bản ghi.` : ""),
-      });
-      await fetchAll();
-    } catch (err) {
-      notification.error({
-        message: "Tính lại hệ số layout thất bại",
-        description: extractAxiosErrorMessage(err),
-      });
-    } finally {
-      setActionLoading(false);
+  const handleRecalculate = () => {
+    if (!canEdit) {
+      showToast.warning("Bạn không có quyền tính lại hệ số layout.");
+      return;
     }
+    Modal.confirm({
+      title: "Xác nhận tính lại hệ số layout hàng loạt?",
+      content:
+        "Hệ thống sẽ tính lại Hệ số layout dựa trên Diện tích sản phẩm chuẩn đang được lựa chọn.",
+      okText: "Thực hiện",
+      cancelText: "Huỷ",
+      onOk: async () => {
+        setActionLoading(true);
+        try {
+          const res = await layoutCoefficientService.recalculate();
+          const denomPart =
+            res?.denominator_used != null
+              ? ` (Diện tích chuẩn: ${fmtNum(res.denominator_used, 4)} m²)`
+              : "";
+          showToast.success({
+            message: "Đã tính lại hệ số layout",
+            description: res?.message
+              ? `${res.message}${denomPart}`
+              : res?.updated != null
+                ? `Đã cập nhật ${res.updated} bản ghi.${denomPart}`
+                : undefined,
+          });
+          await fetchAll();
+        } catch (err) {
+          showToast.error({
+            message: "Tính lại hệ số layout thất bại",
+            description: extractQlsxMutationError(err),
+          });
+        } finally {
+          setActionLoading(false);
+        }
+      },
+    });
   };
 
   const handleOpenPreview = async () => {
+    if (!canView) {
+      showToast.warning("Bạn không có quyền xem trước tạo mã từ bộ S.");
+      return;
+    }
     setPreviewLoading(true);
     setPreviewOpen(true);
     try {
@@ -273,9 +335,9 @@ export const LayoutCoeffTab: React.FC = () => {
       setPreviewData(data);
     } catch (err) {
       setPreviewOpen(false);
-      notification.error({
+      showToast.error({
         message: "Không thể xem trước tạo mã từ bộ S",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setPreviewLoading(false);
@@ -283,20 +345,28 @@ export const LayoutCoeffTab: React.FC = () => {
   };
 
   const handleApplyPreview = async () => {
+    if (!canApplyGenerate) {
+      showToast.warning(
+        "Cần đồng thời quyền thêm và sửa hệ số layout để áp dụng sinh mã bộ.",
+      );
+      return;
+    }
     setApplyLoading(true);
     try {
       const res = await layoutCoefficientService.generateFromSApply();
       const errPart =
         res.errors_count > 0 ? `, ${res.errors_count} lỗi` : "";
-      notification.success({
-        message: `Áp dụng xong: ${res.created_count} mới, ${res.updated_count} ghi đè${errPart}`,
+      const appliedPart =
+        res.applied != null ? ` (${res.applied} bản ghi)` : "";
+      showToast.success({
+        message: `Áp dụng xong: ${res.created_count} mới, ${res.updated_count} ghi đè${errPart}${appliedPart}`,
       });
       setPreviewOpen(false);
       await fetchAll();
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Áp dụng tạo mã thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setApplyLoading(false);
@@ -320,6 +390,32 @@ export const LayoutCoeffTab: React.FC = () => {
     },
   });
 
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows: filtered,
+      sheetName: "He so layout",
+      fileNamePrefix: "DanhMuc_HeSoLayout",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        { header: "Mã hàng", width: 22, value: (r) => r.item_code },
+        { header: "Bộ", width: 10, value: (r) => toExportNumber(r.bundle) },
+        { header: "L (cm)", width: 12, value: (r) => toExportNumber(r.L) },
+        { header: "W (cm)", width: 12, value: (r) => toExportNumber(r.W) },
+        { header: "H (cm)", width: 12, value: (r) => toExportNumber(r.H) },
+        {
+          header: "Diện tích sản phẩm (m²)",
+          width: 24,
+          value: (r) => toExportNumber(r.coefficient),
+        },
+        {
+          header: "Hệ số layout",
+          width: 16,
+          value: (r) => toExportNumber(r.layout_ratio),
+        },
+      ],
+    });
+  };
+
   const columns: ColumnsType<LayoutCoefficient> = [
     {
       title: "STT",
@@ -334,7 +430,8 @@ export const LayoutCoeffTab: React.FC = () => {
       dataIndex: "bundle",
       width: 80,
       align: "center",
-      render: (v: unknown) => v ?? "—",
+      render: (v: unknown) =>
+        v === null || v === undefined || v === "" ? "—" : String(v),
     },
     {
       title: "L (cm)",
@@ -371,22 +468,6 @@ export const LayoutCoeffTab: React.FC = () => {
         <span className="tabular-nums">{fmtNum(v, 4)}</span>
       ),
     },
-    {
-      title: "Thao tác",
-      key: "actions",
-      width: 130,
-      align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá hệ số layout này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
-      ),
-    },
   ];
 
   const toCreate = previewData?.to_create ?? [];
@@ -414,34 +495,49 @@ export const LayoutCoeffTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={fetchAll} loading={loading}>
             Tải lại
           </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={filtered.length === 0}
+          >
+            Xuất Excel
+          </Button>
         </Space>
 
-        {canAdd && (
+        {(canView || canEdit || canAdd) && (
           <Space wrap>
-            <Button
-              icon={<ThunderboltOutlined />}
-              onClick={handleOpenPreview}
-              loading={previewLoading}
-            >
-              Tạo mã theo bộ S (xem trước)
-            </Button>
-            <Button
-              icon={<CalculatorOutlined />}
-              onClick={handleCalcCoefficient}
-              loading={actionLoading}
-            >
-              Tính Diện tích sản phẩm chuẩn
-            </Button>
-            <Button
-              icon={<SyncOutlined />}
-              onClick={handleRecalculate}
-              loading={actionLoading}
-            >
-              Tính lại hệ số layout
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              Thêm hệ số layout
-            </Button>
+            {canView && (
+              <Button
+                icon={<ThunderboltOutlined />}
+                onClick={handleOpenPreview}
+                loading={previewLoading}
+              >
+                Tạo mã theo bộ S (xem trước)
+              </Button>
+            )}
+            {canEdit && (
+              <>
+                <Button
+                  icon={<CalculatorOutlined />}
+                  onClick={handleCalcCoefficient}
+                  loading={actionLoading}
+                >
+                  Tính Diện tích sản phẩm chuẩn
+                </Button>
+                <Button
+                  icon={<SyncOutlined />}
+                  onClick={handleRecalculate}
+                  loading={actionLoading}
+                >
+                  Tính lại hệ số layout
+                </Button>
+              </>
+            )}
+            {canAdd && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                Thêm hệ số layout
+              </Button>
+            )}
           </Space>
         )}
       </div>
@@ -452,6 +548,7 @@ export const LayoutCoeffTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         scroll={{ x: 1000 }}
         pagination={{
           current: currentPage,
@@ -464,6 +561,36 @@ export const LayoutCoeffTab: React.FC = () => {
             setPageSize(ps);
           },
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: { title: "Xoá hệ số layout này?" },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal
@@ -564,15 +691,27 @@ export const LayoutCoeffTab: React.FC = () => {
         onCancel={() => setPreviewOpen(false)}
         confirmLoading={applyLoading}
         okText="Áp dụng"
+        okButtonProps={{
+          disabled: !canApplyGenerate || previewLoading,
+          title: !canApplyGenerate
+            ? "Cần đồng thời quyền CREATE và UPDATE để áp dụng"
+            : undefined,
+        }}
         cancelText="Đóng"
         width={920}
         destroyOnClose
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {!canApplyGenerate && (
+            <Text type="secondary">
+              Bạn chỉ có quyền xem trước. Cần đồng thời quyền thêm và sửa để áp
+              dụng sinh mã bộ.
+            </Text>
+          )}
           <div>
             <Title level={5} style={{ margin: "0 0 8px" }}>
-              <Tag color="green">Mới</Tag> Các mã tạo ra từ bộ S (
-              {toCreate.length} mới)
+              <Tag color="green">Mới</Tag> Mã mới được sinh (
+              {previewData?.created_count ?? toCreate.length})
             </Title>
             <Table<GenerateFromSPreviewItem>
               rowKey="item_code"
@@ -581,15 +720,26 @@ export const LayoutCoeffTab: React.FC = () => {
               pagination={false}
               dataSource={toCreate}
               columns={[
-                { title: "Mã", dataIndex: "item_code" },
+                {
+                  title: "STT",
+                  key: "stt",
+                  width: 64,
+                  align: "center",
+                  render: (_, __, idx) => idx + 1,
+                },
+                { title: "Mã", dataIndex: "item_code", align: "center" },
                 {
                   title: "Diện tích (m²) mới",
                   dataIndex: "new_coefficient",
-                  align: "right",
+                  align: "center",
+                  render: (v: unknown) => (
+                    <span className="tabular-nums">{fmtNum(v, 4)}</span>
+                  ),
                 },
                 {
                   title: "Nguồn",
                   dataIndex: "sources",
+                  align: "center",
                   render: (s: string[]) => (s || []).join(", "),
                 },
               ]}
@@ -600,8 +750,8 @@ export const LayoutCoeffTab: React.FC = () => {
 
           <div>
             <Title level={5} style={{ margin: "0 0 8px" }}>
-              <Tag color="blue">Ghi đè</Tag> Các mã sẽ ghi đè sắp tới (
-              {toUpdate.length})
+              <Tag color="blue">Ghi đè</Tag> Mã hiện có nhưng thay đổi diện tích (
+              {previewData?.updated_count ?? toUpdate.length})
             </Title>
             <Table<GenerateFromSPreviewItem>
               rowKey="item_code"
@@ -610,43 +760,59 @@ export const LayoutCoeffTab: React.FC = () => {
               pagination={false}
               dataSource={toUpdate}
               columns={[
-                { title: "Mã", dataIndex: "item_code" },
+                {
+                  title: "STT",
+                  key: "stt",
+                  width: 64,
+                  align: "center",
+                  render: (_, __, idx) => idx + 1,
+                },
+                { title: "Mã", dataIndex: "item_code", align: "center" },
                 {
                   title: "Diện tích cũ",
                   dataIndex: "old_coefficient",
-                  align: "right",
+                  align: "center",
+                  render: (v: unknown) => (
+                    <span className="tabular-nums">{fmtNum(v, 4)}</span>
+                  ),
                 },
                 {
                   title: "Diện tích mới",
                   dataIndex: "new_coefficient",
-                  align: "right",
+                  align: "center",
+                  render: (v: unknown) => (
+                    <span className="tabular-nums">{fmtNum(v, 4)}</span>
+                  ),
                 },
                 {
                   title: "Nguồn",
                   dataIndex: "sources",
+                  align: "center",
                   render: (s: string[]) => (s || []).join(", "),
                 },
               ]}
             />
           </div>
 
-          {previewErrors.length > 0 && (
-            <>
-              <Divider style={{ margin: 0 }} />
-              <div>
-                <Title level={5} style={{ margin: "0 0 8px", color: "#dc2626" }}>
-                  Các mã lỗi ({previewErrors.length})
-                </Title>
-                <ul style={{ margin: 0, paddingLeft: 20 }}>
-                  {previewErrors.map((errMsg, i) => (
-                    <li key={i}>
-                      <Text type="danger">{errMsg}</Text>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </>
-          )}
+          <Divider style={{ margin: 0 }} />
+
+          <div>
+            <Title level={5} style={{ margin: "0 0 8px", color: "#dc2626" }}>
+              <Tag color="red">Lỗi</Tag> Danh sách mã lỗi / thiếu mã thành phần (
+              {previewData?.errors_count ?? previewErrors.length})
+            </Title>
+            {previewErrors.length > 0 ? (
+              <ul style={{ margin: 0, paddingLeft: 20 }}>
+                {previewErrors.map((errMsg, i) => (
+                  <li key={i}>
+                    <Text type="danger">{errMsg}</Text>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Text type="secondary">Không có mã lỗi.</Text>
+            )}
+          </div>
         </div>
       </Modal>
     </div>

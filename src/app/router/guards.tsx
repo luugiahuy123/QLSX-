@@ -1,47 +1,33 @@
-import React, { useEffect, useState } from "react";
-import { notification } from "antd";
+import React, { useEffect } from "react";
+import { showToast } from "@/utils/toast";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import {
-  isAdminFlag,
-  isFirstPasswordNotChanged,
-  useAuthStore,
-} from "@/stores/authStore";
+import { isFirstPasswordNotChanged, useAuthStore } from "@/stores/authStore";
 import { FullScreenLoader } from "@/components/common/FullScreenLoader";
 
-function useHydrateMe() {
-  const token = useAuthStore((s) => s.token);
-  const meLoaded = useAuthStore((s) => s.meLoaded);
-  const fetchMe = useAuthStore((s) => s.fetchMe);
-  const [checking, setChecking] = useState(
-    Boolean(localStorage.getItem("auth_token") && !meLoaded),
-  );
+function useHydrateSession() {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const sessionChecked = useAuthStore((s) => s.sessionChecked);
+  const hydrateSession = useAuthStore((s) => s.hydrateSession);
 
   useEffect(() => {
-    const lsToken = localStorage.getItem("auth_token");
-    if (lsToken && !token) {
-      useAuthStore.getState().setToken(lsToken);
+    if (!sessionChecked) {
+      void hydrateSession();
     }
-    if (lsToken && !meLoaded) {
-      setChecking(true);
-      fetchMe().finally(() => setChecking(false));
-    } else {
-      setChecking(false);
-    }
-  }, [token, meLoaded, fetchMe]);
+  }, [sessionChecked, hydrateSession]);
 
-  return { token: token || localStorage.getItem("auth_token"), checking };
+  return { isAuthenticated, checking: !sessionChecked };
 }
 
 export const RequireAuth: React.FC = () => {
   const location = useLocation();
-  const { token, checking } = useHydrateMe();
+  const { isAuthenticated, checking } = useHydrateSession();
   const user = useAuthStore((s) => s.user);
 
   if (checking) {
     return <FullScreenLoader tip="Đang xác thực phiên đăng nhập..." />;
   }
 
-  if (!token) {
+  if (!isAuthenticated) {
     const redirect = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirect}`} replace />;
   }
@@ -61,14 +47,14 @@ export const RequireAuth: React.FC = () => {
 
 export const ForcePasswordGuard: React.FC = () => {
   const location = useLocation();
-  const { token, checking } = useHydrateMe();
+  const { isAuthenticated, checking } = useHydrateSession();
   const user = useAuthStore((s) => s.user);
 
   if (checking) {
     return <FullScreenLoader tip="Đang kiểm tra tài khoản..." />;
   }
 
-  if (!token) {
+  if (!isAuthenticated) {
     const redirect = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirect}`} replace />;
   }
@@ -83,31 +69,33 @@ export const ForcePasswordGuard: React.FC = () => {
 };
 
 export const GuestOnly: React.FC = () => {
-  const { token, checking } = useHydrateMe();
+  const { isAuthenticated, checking } = useHydrateSession();
+
   if (checking) {
     return <FullScreenLoader />;
   }
-  if (token) {
-    return <Navigate to="/settings" replace />;
+
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
   }
+
   return <Outlet />;
 };
 
 export const RequireAdmin: React.FC = () => {
-  const user = useAuthStore((s) => s.user);
-  const meLoaded = useAuthStore((s) => s.meLoaded);
-  const isAdmin = isAdminFlag(user?.is_admin);
+  const sessionChecked = useAuthStore((s) => s.sessionChecked);
+  const isAdmin = useAuthStore((s) => s.isAdmin());
 
   useEffect(() => {
-    if (meLoaded && !isAdmin) {
-      notification.warning({
+    if (sessionChecked && !isAdmin) {
+      showToast.warning({
         message: "Không có quyền truy cập",
         description: "Trang này chỉ dành cho quản trị viên.",
       });
     }
-  }, [meLoaded, isAdmin]);
+  }, [sessionChecked, isAdmin]);
 
-  if (!meLoaded) {
+  if (!sessionChecked) {
     return <FullScreenLoader />;
   }
 

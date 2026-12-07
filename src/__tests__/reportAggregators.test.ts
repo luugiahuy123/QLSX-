@@ -33,15 +33,15 @@ describe("reportQuantityUtils & reportAggregators", () => {
 
   it("keeps full error qty per unique stage without splitting in StageErrorRatePie", () => {
     const stages: Stage[] = [
-      { id: 1, name: "Tạo hình", code: "TH" },
-      { id: 2, name: "Nung", code: "NUNG" },
+      { id: "st-1", name: "Tạo hình", code: "TH" },
+      { id: "st-2", name: "Nung", code: "NUNG" },
     ];
     const entries: ProductivityEntry[] = [
       {
-        id: 1,
+        id: "e-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "ORD1",
         item_code: "66-84008-01",
         qty_actual: 100,
@@ -50,10 +50,10 @@ describe("reportQuantityUtils & reportAggregators", () => {
     ];
     const errors: DataErrorRecord[] = [
       {
-        id: 1,
+        id: "err-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "ORD1",
         item_code: "66-84008-01",
         error_qty: 10,
@@ -75,10 +75,10 @@ describe("reportQuantityUtils & reportAggregators", () => {
   it("caps item error rate at 100% while preserving full errors count", () => {
     const entries: ProductivityEntry[] = [
       {
-        id: 1,
+        id: "e-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "ORD1",
         item_code: "ITEM-A",
         qty_actual: 10,
@@ -87,10 +87,10 @@ describe("reportQuantityUtils & reportAggregators", () => {
     ];
     const errors: DataErrorRecord[] = [
       {
-        id: 1,
+        id: "err-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "ORD1",
         item_code: "ITEM-A",
         error_qty: 25,
@@ -106,25 +106,25 @@ describe("reportQuantityUtils & reportAggregators", () => {
 
   it("includes 0-error teams in computeTeamRateRows and 0%-scrap teams in cancelled bar", () => {
     const teams: Team[] = [
-      { id: 1, name: "Tổ 1", code: "T1", workshop_id: 1 },
-      { id: 2, name: "Tổ 2", code: "T2", workshop_id: 1 },
+      { id: "tm-1", name: "Tổ 1", code: "T1", workshop_id: "ws-1" },
+      { id: "tm-2", name: "Tổ 2", code: "T2", workshop_id: "ws-1" },
     ];
     const entries: ProductivityEntry[] = [
       {
-        id: 1,
+        id: "e-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 1,
+        workshop_id: "ws-1",
+        team_id: "tm-1",
         order_no: "O1",
         item_code: "I1",
         qty_actual: 100,
         qty_actual_converted: 100,
       },
       {
-        id: 2,
+        id: "e-2",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 2,
+        workshop_id: "ws-1",
+        team_id: "tm-2",
         order_no: "O2",
         item_code: "I2",
         qty_actual: 100,
@@ -133,10 +133,10 @@ describe("reportQuantityUtils & reportAggregators", () => {
     ];
     const errors: DataErrorRecord[] = [
       {
-        id: 1,
+        id: "err-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 1,
+        workshop_id: "ws-1",
+        team_id: "tm-1",
         order_no: "O1",
         item_code: "I1",
         error_qty: 10,
@@ -147,31 +147,31 @@ describe("reportQuantityUtils & reportAggregators", () => {
 
     const rates = computeTeamRateRows(errors, entries, teams);
     expect(rates).toHaveLength(2);
-    expect(rates.find((r) => r.team_id === 2)?.value).toBe(0);
+    expect(rates.find((r) => r.team_id === "tm-2")?.value).toBe(0);
 
     const cancelled = aggregateTeamCancelledOrders(errors, entries, teams);
     expect(cancelled).toHaveLength(2);
-    expect(cancelled.find((r) => r.team_id === 2)?.value).toBe(0);
+    expect(cancelled.find((r) => r.team_id === "tm-2")?.value).toBe(0);
   });
 
   it("aggregates productivity report per-entry before summing and computes daily KPI ratio", () => {
-    const workshops: Workshop[] = [{ id: 1, name: "Xưởng A", code: "XA" }];
-    const teams: Team[] = [{ id: 10, name: "Tổ 1", code: "T1", workshop_id: 1 }];
+    const workshops: Workshop[] = [{ id: "ws-1", name: "Xưởng A", code: "XA" }];
+    const teams: Team[] = [{ id: "tm-10", name: "Tổ 1", code: "T1", workshop_id: "ws-1" }];
     const entries: ProductivityEntry[] = [
       {
-        id: 1,
+        id: "e-1",
         production_date: "2026-05-01",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "O1",
         item_code: "66-84008-01",
         qty_actual: 1,
       },
       {
-        id: 2,
+        id: "e-2",
         production_date: "2026-05-02",
-        workshop_id: 1,
-        team_id: 10,
+        workshop_id: "ws-1",
+        team_id: "tm-10",
         order_no: "O2",
         item_code: "66-84008-01",
         qty_actual: 1,
@@ -191,10 +191,10 @@ describe("reportQuantityUtils & reportAggregators", () => {
     expect(rows[0].slsp_layout).toBe(2);
 
     const daysMap = buildDataDaysMap(entries);
-    expect(daysMap.get("1::10")).toBe(2);
+    expect(daysMap.get("ws-1::tm-10")).toBe(2);
 
     const totals = buildTeamTotalsRows(rows);
-    const daily = buildTeamDailyRows(totals, daysMap, new Map([[10, 5]]));
+    const daily = buildTeamDailyRows(totals, daysMap, new Map([["tm-10", 5]]));
     expect(daily[0].ns_chuan_khoang).toBe(10);
     expect(daily[0].ratio_pct).toBeCloseTo(20);
   });

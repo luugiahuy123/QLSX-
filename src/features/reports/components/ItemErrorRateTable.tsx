@@ -43,8 +43,8 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
   teams,
   errorCodes,
 }) => {
-  const [teamId, setTeamId] = useState<number | undefined>();
-  const [stageIds, setStageIds] = useState<number[]>([]);
+  const [teamId, setTeamId] = useState<string | undefined>();
+  const [stageIds, setStageIds] = useState<string[]>([]);
   const [errorCodeFilter, setErrorCodeFilter] = useState<string | undefined>();
   const [qSearch, setQSearch] = useState("");
   const [onlyHasError, setOnlyHasError] = useState(false);
@@ -205,11 +205,18 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
           pagination={false}
           dataSource={record._teams}
           columns={[
-            { title: "Tổ", dataIndex: "team_name" },
+            {
+              title: "STT",
+              key: "stt",
+              width: 56,
+              align: "center",
+              render: (_, __, idx) => idx + 1,
+            },
+            { title: "Tổ", dataIndex: "team_name", align: "center" },
             {
               title: "SL lỗi",
               dataIndex: "qty",
-              align: "right",
+              align: "center",
               render: (v: number) => (
                 <span className="tabular-nums">{formatQty(v)}</span>
               ),
@@ -217,7 +224,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
             {
               title: "Tỷ trọng",
               dataIndex: "pct",
-              align: "right",
+              align: "center",
               render: (v: number) => `${v.toFixed(1)}%`,
             },
           ]}
@@ -236,16 +243,24 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
               : ""
           }
           columns={[
-            { title: "Công đoạn", dataIndex: "stage" },
+            {
+              title: "STT",
+              key: "stt",
+              width: 56,
+              align: "center",
+              render: (_, __, idx) => idx + 1,
+            },
+            { title: "Công đoạn", dataIndex: "stage", align: "center" },
             {
               title: "Mã lỗi",
               dataIndex: "code",
+              align: "center",
               render: (c: string) => codeFullLabel(c),
             },
             {
               title: "SL lỗi",
               dataIndex: "qty",
-              align: "right",
+              align: "center",
               render: (v: number) => (
                 <span className="tabular-nums">{formatQty(v)}</span>
               ),
@@ -253,7 +268,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
             {
               title: "Tỷ trọng",
               dataIndex: "pct",
-              align: "right",
+              align: "center",
               render: (v: number) => `${v.toFixed(1)}%`,
             },
           ]}

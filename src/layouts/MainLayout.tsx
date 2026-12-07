@@ -52,13 +52,14 @@ export const MainLayout: React.FC = () => {
           collapsible
           collapsed={collapsed}
           trigger={null}
-          width={240}
-          collapsedWidth={68}
+          width={256}
+          collapsedWidth={72}
           style={{
             position: "sticky",
             top: 0,
             height: "100vh",
             overflowY: "auto",
+            background: "#0b4d63",
             zIndex: 50,
           }}
         >
@@ -71,8 +72,8 @@ export const MainLayout: React.FC = () => {
           placement="left"
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
-          width={250}
-          styles={{ body: { padding: 0, background: "#0f1c24" } }}
+          width={256}
+          styles={{ body: { padding: 0, background: "#0b4d63" } }}
           closable={false}
         >
           <Sidebar collapsed={false} onNavigate={() => setDrawerOpen(false)} />

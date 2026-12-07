@@ -11,8 +11,8 @@ import {
   Select,
   Tag,
   Typography,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import dayjs, { type Dayjs } from "dayjs";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
@@ -26,7 +26,7 @@ import type {
   Team,
   Workshop,
 } from "@/types/models";
-import { extractAxiosErrorMessage } from "@/utils/errors";
+import { extractQlsxMutationError } from "@/utils/errors";
 import {
   calculateErrorQtyConverted,
   cleanTextKey,
@@ -43,8 +43,8 @@ interface DateErrorModalProps {
 
 interface FormValues {
   ngay_sx: Dayjs;
-  xuong_id: number;
-  to_id: number;
+  xuong_id: string;
+  to_id: string;
   don_hang: string;
   ma_hang: string;
   sl_loi: number;
@@ -91,9 +91,9 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
         setLookupsLoaded(true);
       })
       .catch((err) => {
-        notification.error({
+        showToast.error({
           message: "Không thể tải danh mục",
-          description: extractAxiosErrorMessage(err),
+          description: extractQlsxMutationError(err),
         });
       });
   }, [open, lookupsLoaded]);
@@ -121,8 +121,8 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
     } else {
       form.setFieldsValue({
         ngay_sx: dayjs(),
-        xuong_id: undefined as unknown as number,
-        to_id: undefined as unknown as number,
+        xuong_id: undefined as unknown as string,
+        to_id: undefined as unknown as string,
         don_hang: "",
         ma_hang: "",
         sl_loi: 0,
@@ -139,7 +139,7 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
 
   const filteredTeams = useMemo(() => {
     if (!xuongId) return teams;
-    return teams.filter((t) => Number(t.workshop_id) === Number(xuongId));
+    return teams.filter((t) => String(t.workshop_id) === String(xuongId));
   }, [teams, xuongId]);
 
   const convertedPreview = useMemo(
@@ -170,11 +170,11 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
       const values = await form.validateFields();
       const payload = {
         production_date: values.ngay_sx.format("YYYY-MM-DD"),
-        workshop_id: Number(values.xuong_id),
-        team_id: Number(values.to_id),
+        workshop_id: String(values.xuong_id),
+        team_id: String(values.to_id),
         order_no: cleanTextKey(values.don_hang),
         item_code: cleanTextKey(values.ma_hang),
-        error_qty: Number(values.sl_loi ?? 0),
+        error_qty: Math.trunc(Number(values.sl_loi ?? 0)),
         error_code_1: values.error_code_1 || null,
         error_stage_1: values.error_stage_1 || null,
         error_code_2: values.error_code_2 || null,
@@ -187,19 +187,19 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
       setSubmitting(true);
       if (editing?.id) {
         await dataErrorService.update(editing.id, payload);
-        notification.success({ message: "Cập nhật dữ liệu lỗi thành công" });
+        showToast.success({ message: "Cập nhật dữ liệu lỗi thành công" });
       } else {
         await dataErrorService.create(payload);
-        notification.success({ message: "Thêm dữ liệu lỗi thành công" });
+        showToast.success({ message: "Thêm dữ liệu lỗi thành công" });
       }
       onSuccess();
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu dữ liệu lỗi thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
@@ -269,7 +269,21 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
             <Form.Item
               name="to_id"
               label="Tổ/nhóm"
-              rules={[{ required: true, message: "Vui lòng chọn tổ" }]}
+              rules={[
+                { required: true, message: "Vui lòng chọn tổ" },
+                {
+                  validator(_, val: string | undefined) {
+                    if (!val || !xuongId) return Promise.resolve();
+                    const t = teams.find((x) => String(x.id) === String(val));
+                    if (t && String(t.workshop_id) !== String(xuongId)) {
+                      return Promise.reject(
+                        new Error("Tổ đã chọn không thuộc xưởng đang chọn"),
+                      );
+                    }
+                    return Promise.resolve();
+                  },
+                },
+              ]}
             >
               <Select
                 showSearch
@@ -311,9 +325,30 @@ export const DateErrorModal: React.FC<DateErrorModalProps> = ({
             <Form.Item
               name="sl_loi"
               label="SL lỗi"
-              rules={[{ required: true, message: "Nhập số lượng lỗi" }]}
+              rules={[
+                { required: true, message: "Nhập số lượng lỗi" },
+                {
+                  validator(_, val: unknown) {
+                    if (val === null || val === undefined || val === "") {
+                      return Promise.resolve();
+                    }
+                    const n = Number(val);
+                    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+                      return Promise.reject(
+                        new Error("Số lượng lỗi phải là số nguyên không âm"),
+                      );
+                    }
+                    return Promise.resolve();
+                  },
+                },
+              ]}
             >
-              <InputNumber min={0} style={{ width: "100%" }} />
+              <InputNumber
+                min={0}
+                step={1}
+                precision={0}
+                style={{ width: "100%" }}
+              />
             </Form.Item>
           </Col>
 

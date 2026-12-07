@@ -6,22 +6,32 @@ import {
   Modal,
   Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { workshopService } from "@/services/workshopService";
 import type { Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel } from "@/utils/exportExcel";
 
 export const XuongTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("XUONG-ADD");
-  const canEdit = hasPermission("XUONG-EDIT");
-  const canDelete = hasPermission("XUONG-DELETE");
+  const canAdd = hasPermission("workshops.create");
+  const canEdit = hasPermission("workshops.update");
+  const canDelete = hasPermission("workshops.delete");
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<Workshop>();
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -45,9 +55,9 @@ export const XuongTab: React.FC = () => {
       );
       setRows(list);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải danh sách xưởng",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
@@ -70,7 +80,7 @@ export const XuongTab: React.FC = () => {
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm xưởng.");
+      showToast.warning("Bạn không có quyền thêm xưởng.");
       return;
     }
     setEditing(null);
@@ -80,7 +90,7 @@ export const XuongTab: React.FC = () => {
 
   const openEdit = (r: Workshop) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa xưởng.");
+      showToast.warning("Bạn không có quyền sửa xưởng.");
       return;
     }
     setEditing(r);
@@ -98,10 +108,10 @@ export const XuongTab: React.FC = () => {
       setSubmitting(true);
       if (editing) {
         await workshopService.update(editing.id, payload);
-        notification.success({ message: "Cập nhật xưởng thành công" });
+        showToast.success({ message: "Cập nhật xưởng thành công" });
       } else {
         await workshopService.create(payload);
-        notification.success({ message: "Thêm xưởng thành công" });
+        showToast.success({ message: "Thêm xưởng thành công" });
       }
       setModalOpen(false);
       await loadData();
@@ -109,16 +119,16 @@ export const XuongTab: React.FC = () => {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu xưởng thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!canDelete) return;
     try {
       const beforeCount = filtered.slice(
@@ -126,17 +136,30 @@ export const XuongTab: React.FC = () => {
         currentPage * pageSize,
       ).length;
       await workshopService.remove(id);
-      notification.success({ message: "Đã xoá xưởng" });
+      showToast.success({ message: "Đã xoá xưởng" });
       await loadData();
       if (beforeCount === 1 && currentPage > 1) {
         setCurrentPage((p) => p - 1);
       }
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá xưởng thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
+  };
+
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows: filtered,
+      sheetName: "Xuong",
+      fileNamePrefix: "DanhMuc_Xuong",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        { header: "Tên xưởng", width: 30, value: (r) => r.name },
+        { header: "Mã xưởng", width: 18, value: (r) => r.code },
+      ],
+    });
   };
 
   const columns: ColumnsType<Workshop> = [
@@ -147,24 +170,17 @@ export const XuongTab: React.FC = () => {
       align: "center",
       render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
     },
-    { title: "Tên xưởng", dataIndex: "name" },
-    { title: "Mã xưởng", dataIndex: "code", width: 180, align: "center" },
     {
-      title: "Thao tác",
-      key: "actions",
-      width: 140,
-      align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá xưởng này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
+      title: "Tên xưởng",
+      dataIndex: "name",
+      align: "left",
+      render: (name: string) => (
+        <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          {name}
+        </span>
       ),
     },
+    { title: "Mã xưởng", dataIndex: "code", width: "30%", align: "center" },
   ];
 
   return (
@@ -188,6 +204,13 @@ export const XuongTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
           </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={filtered.length === 0}
+          >
+            Xuất Excel
+          </Button>
         </Space>
 
         {canAdd && (
@@ -203,6 +226,7 @@ export const XuongTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         pagination={{
           current: currentPage,
           pageSize,
@@ -214,6 +238,39 @@ export const XuongTab: React.FC = () => {
             setPageSize(ps);
           },
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: {
+                    title:
+                      "Xoá xưởng này? (Không thể xoá xưởng đang có tổ hoặc dữ liệu sản xuất liên quan)",
+                  },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal

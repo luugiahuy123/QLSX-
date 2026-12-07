@@ -6,14 +6,21 @@ import {
   Modal,
   Space,
   Table,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { departmentService } from "@/services/departmentService";
 import type { Department } from "@/types/models";
 import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
 
 interface DeptFormValues {
   name: string;
@@ -23,6 +30,8 @@ interface DeptFormValues {
 
 export const DepartmentManagementPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<Department>();
   const [submitting, setSubmitting] = useState(false);
   const [rows, setRows] = useState<Department[]>([]);
   const [search, setSearch] = useState("");
@@ -38,7 +47,7 @@ export const DepartmentManagementPage: React.FC = () => {
       const { data } = await departmentService.list();
       setRows(Array.isArray(data) ? data : []);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải danh sách phòng ban",
         description: extractAxiosErrorMessage(err),
       });
@@ -90,7 +99,7 @@ export const DepartmentManagementPage: React.FC = () => {
       if (editing) {
         await departmentService.update(editing.id, payload);
         await loadDepartments();
-        notification.success({ message: "Cập nhật phòng ban thành công" });
+        showToast.success({ message: "Cập nhật phòng ban thành công" });
       } else {
         const { data } = await departmentService.create(payload);
         const created = data?.department || data;
@@ -99,14 +108,14 @@ export const DepartmentManagementPage: React.FC = () => {
         } else {
           await loadDepartments();
         }
-        notification.success({ message: "Thêm phòng ban thành công" });
+        showToast.success({ message: "Thêm phòng ban thành công" });
       }
       setModalOpen(false);
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu phòng ban thất bại",
         description: extractAxiosErrorMessage(err),
       });
@@ -119,9 +128,9 @@ export const DepartmentManagementPage: React.FC = () => {
     try {
       await departmentService.remove(id);
       setRows((prev) => prev.filter((r) => r.id !== id));
-      notification.success({ message: "Đã xoá phòng ban" });
+      showToast.success({ message: "Đã xoá phòng ban" });
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá phòng ban thất bại",
         description: extractAxiosErrorMessage(err),
       });
@@ -140,20 +149,6 @@ export const DepartmentManagementPage: React.FC = () => {
     { title: "Tên phòng ban", dataIndex: "name", width: 220 },
     { title: "Mã", dataIndex: "code", width: 130, align: "center" },
     { title: "Mô tả", dataIndex: "description", width: 380 },
-    {
-      title: "Thao tác",
-      key: "action",
-      width: 110,
-      align: "center",
-      fixed: "right",
-      render: (_, record) => (
-        <TableActionButtons
-          confirmTitle="Xoá phòng ban này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
-      ),
-    },
   ];
 
   return (
@@ -193,6 +188,7 @@ export const DepartmentManagementPage: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         scroll={{ x: 900 }}
         pagination={{
           current: currentPage,
@@ -201,6 +197,28 @@ export const DepartmentManagementPage: React.FC = () => {
           showTotal: (t) => `Tổng ${t} phòng ban`,
           onChange: (p) => setCurrentPage(p),
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          {
+            key: "edit",
+            label: "Chỉnh sửa",
+            icon: <EditOutlined style={{ color: "#0e6481" }} />,
+            onClick: () => openEdit(record),
+          },
+          {
+            key: "delete",
+            label: "Xoá",
+            icon: <DeleteOutlined />,
+            danger: true,
+            dividerBefore: true,
+            confirm: { title: "Xoá phòng ban này?" },
+            onClick: () => handleDelete(record.id),
+          },
+        ]}
       />
 
       <Modal

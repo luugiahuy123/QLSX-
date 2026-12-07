@@ -1,112 +1,287 @@
-import React, { useState } from "react";
-import { Button, Checkbox, Form, Input, notification } from "antd";
-import {
-  AlertTriangle,
-  ArrowRight,
-  BarChart3,
-  LineChart,
-  Lock,
-  Mail,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Button, Checkbox, Form, Input } from "antd";
+import { showToast } from "@/utils/toast";
+import { ArrowLeft, ArrowRight, Lock, MailCheck, User } from "lucide-react";
 import axios from "axios";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
-import pageBgImg from "@/assets/images/2aOboRHIkjmneUqmuqkk5jjo6CZl15SrtlzCqCjg.jpg";
 import showcaseBgImg from "@/assets/images/2aOboQxMIKKcOF5vPwXKZ5u9fDiwiiZuHtZPpZAm.jpg";
-import logoImg from "@/assets/images/logo.png";
+import logoImg from "@/assets/images/logo-icon.png";
 import "./LoginPage.css";
 
 interface LoginFormValues {
-  email: string;
+  usernameOrEmail: string;
   password: string;
   remember: boolean;
 }
 
-const SHOWCASE_MODULES = [
-  { icon: LineChart, label: "Năng suất sản xuất" },
-  { icon: AlertTriangle, label: "Kiểm soát lỗi" },
-  { icon: BarChart3, label: "Báo cáo & KPI" },
-];
+interface OtpFormValues {
+  otp: string;
+}
+
+interface OtpChallengeState {
+  loginSessionId: string;
+  message: string;
+  usernameOrEmail: string;
+  password: string;
+}
+
+const OTP_RESEND_SECONDS = 60;
 
 export const LoginPage: React.FC = () => {
-  const [form] = Form.useForm<LoginFormValues>();
+  const [loginForm] = Form.useForm<LoginFormValues>();
+  const [otpForm] = Form.useForm<OtpFormValues>();
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const [otpChallenge, setOtpChallenge] = useState<OtpChallengeState | null>(
+    null,
+  );
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const setAuth = useAuthStore((s) => s.setAuth);
+  const verifyAndLoadSessionAfterLogin = useAuthStore(
+    (s) => s.verifyAndLoadSessionAfterLogin,
+  );
   const year = new Date().getFullYear();
 
-  const onFinish = async (values: LoginFormValues) => {
+  useEffect(() => {
+    if (!otpChallenge || resendSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpChallenge, resendSeconds]);
+
+  const completeAuthenticatedSession = async () => {
+    await verifyAndLoadSessionAfterLogin();
+    const currentUser = useAuthStore.getState().user;
+    showToast.success({
+      message: "Đăng nhập thành công",
+      description: currentUser?.name
+        ? `Xin chào ${currentUser.name}!`
+        : "Chào mừng bạn quay lại hệ thống Quản lý sản xuất.",
+    });
+
+    const rawRedirect = searchParams.get("redirect");
+    const redirectTarget =
+      rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
+        ? rawRedirect
+        : "/";
+    navigate(redirectTarget, { replace: true });
+  };
+
+  const handleLoginError = (err: unknown, defaultTitle = "Đăng nhập thất bại") => {
+    if (axios.isAxiosError(err)) {
+      const status = err.response?.status;
+      if (status === 422 || status === 400) {
+        showToast.warning({
+          message: "Thông tin không hợp lệ",
+          description: extractAxiosErrorMessage(
+            err,
+            "Vui lòng kiểm tra lại thông tin đăng nhập.",
+          ),
+        });
+      } else if (status === 401 || status === 403) {
+        showToast.error({
+          message: defaultTitle,
+          description: extractAxiosErrorMessage(
+            err,
+            "Tài khoản, mật khẩu hoặc quyền truy cập QLSX không hợp lệ.",
+          ),
+        });
+      } else {
+        showToast.error({
+          message: "Lỗi kết nối",
+          description: extractAxiosErrorMessage(
+            err,
+            "Không thể kết nối đến hệ thống xác thực.",
+          ),
+        });
+      }
+      return;
+    }
+
+    showToast.error({
+      message: defaultTitle,
+      description: extractAxiosErrorMessage(err),
+    });
+  };
+
+  const onFinishLogin = async (values: LoginFormValues) => {
     setLoading(true);
     try {
       const res = await authService.login({
-        email: values.email.trim(),
+        usernameOrEmail: values.usernameOrEmail.trim(),
         password: values.password,
-        remember: values.remember,
       });
 
-      const token = res.data?.token || res.data?.access_token;
-      const rawUser = res.data?.user || null;
-      if (!token) {
-        throw new Error("Không nhận được token đăng nhập từ máy chủ.");
-      }
+      const data = res.data;
+      const status = String(data?.status || "").toUpperCase();
+      const secondFactor = String(data?.requiredSecondFactor || "").toUpperCase();
 
-      setAuth(token, rawUser);
-
-      try {
-        const meRes = await authService.me();
-        if (meRes.data) {
-          setAuth(token, meRes.data);
-          useAuthStore.setState({ meLoaded: true });
+      if (
+        status === "OTP_REQUIRED" ||
+        (secondFactor === "OTP" && Boolean(data?.loginSessionId))
+      ) {
+        if (!data?.loginSessionId) {
+          throw new Error(
+            data?.message || "User Service yêu cầu OTP nhưng thiếu loginSessionId.",
+          );
         }
-      } catch (meErr) {
-        console.warn("Không thể tải /me ngay sau đăng nhập:", meErr);
-      }
-
-      notification.success({
-        message: "Đăng nhập thành công",
-        description: "Chào mừng bạn quay lại hệ thống Quản lý sản xuất.",
-      });
-
-      const redirectTarget = searchParams.get("redirect") || "/settings";
-      navigate(redirectTarget, { replace: true });
-    } catch (err) {
-      if (axios.isAxiosError(err)) {
-        const status = err.response?.status;
-        if (status === 422) {
-          notification.warning({
-            message: "Thông tin không hợp lệ",
-            description: extractAxiosErrorMessage(
-              err,
-              "Vui lòng kiểm tra lại email và mật khẩu.",
-            ),
-          });
-        } else if (status === 401) {
-          notification.error({
-            message: "Đăng nhập thất bại",
-            description: "Email hoặc mật khẩu không đúng.",
-          });
-        } else {
-          notification.error({
-            message: "Lỗi kết nối",
-            description: extractAxiosErrorMessage(
-              err,
-              "Không thể kết nối đến máy chủ.",
-            ),
-          });
-        }
-      } else {
-        notification.error({
-          message: "Đăng nhập thất bại",
-          description: extractAxiosErrorMessage(err),
+        otpForm.resetFields();
+        setResendSeconds(OTP_RESEND_SECONDS);
+        setOtpChallenge({
+          loginSessionId: data.loginSessionId,
+          message:
+            data.message ||
+            "Mã OTP đã được gửi tới email của bạn. Vui lòng kiểm tra hộp thư.",
+          usernameOrEmail: values.usernameOrEmail.trim(),
+          password: values.password,
         });
+        showToast.info({
+          message: "Yêu cầu xác thực OTP",
+          description:
+            data.message || "Vui lòng nhập mã OTP để hoàn tất đăng nhập.",
+        });
+        return;
       }
+
+      if (status === "LOGIN_SUCCESS" || (!status && data?.user)) {
+        await completeAuthenticatedSession();
+        return;
+      }
+
+      if (status === "PASSKEY_REQUIRED" || secondFactor === "PASSKEY") {
+        showToast.warning({
+          message: "Yêu cầu xác thực Passkey",
+          description:
+            data?.message ||
+            "Tài khoản yêu cầu Passkey. Vui lòng liên hệ quản trị hoặc bật OTP.",
+        });
+        return;
+      }
+
+      showToast.error({
+        message: "Đăng nhập thất bại",
+        description:
+          data?.message ||
+          `Trạng thái xác thực không hợp lệ (${status || "UNKNOWN"}).`,
+      });
+    } catch (err) {
+      handleLoginError(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const onFinishOtp = async (values: OtpFormValues) => {
+    if (!otpChallenge?.loginSessionId) return;
+
+    setLoading(true);
+    try {
+      const res = await authService.verifyOtp({
+        loginSessionId: otpChallenge.loginSessionId,
+        otp: values.otp.trim(),
+      });
+
+      const data = res.data;
+      const status = String(data?.status || "").toUpperCase();
+
+      if (status === "OTP_EXPIRED" || status === "OTP_LOCKED") {
+        showToast.error({
+          message: "Phiên OTP không còn hiệu lực",
+          description:
+            data?.message || "Mã OTP đã hết hạn hoặc bị khóa. Vui lòng đăng nhập lại.",
+        });
+        setOtpChallenge(null);
+        return;
+      }
+
+      if (status === "OTP_INVALID") {
+        showToast.error({
+          message: "Mã OTP không chính xác",
+          description: data?.message || "Vui lòng kiểm tra và nhập lại mã OTP.",
+        });
+        return;
+      }
+
+      if (
+        status === "LOGIN_SUCCESS" ||
+        !status ||
+        Boolean(data?.user)
+      ) {
+        setOtpChallenge(null);
+        await completeAuthenticatedSession();
+        return;
+      }
+
+      showToast.error({
+        message: "Xác thực OTP thất bại",
+        description:
+          data?.message ||
+          `Trạng thái xác thực không hợp lệ (${status}).`,
+      });
+    } catch (err) {
+      handleLoginError(err, "Xác thực OTP thất bại");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onResendOtp = async () => {
+    if (!otpChallenge || resendSeconds > 0 || resending || loading) return;
+
+    setResending(true);
+    try {
+      const res = await authService.login({
+        usernameOrEmail: otpChallenge.usernameOrEmail,
+        password: otpChallenge.password,
+      });
+      const data = res.data;
+      const status = String(data?.status || "").toUpperCase();
+      const secondFactor = String(data?.requiredSecondFactor || "").toUpperCase();
+
+      if (
+        (status === "OTP_REQUIRED" || secondFactor === "OTP") &&
+        data?.loginSessionId
+      ) {
+        otpForm.resetFields();
+        setResendSeconds(OTP_RESEND_SECONDS);
+        setOtpChallenge((prev) =>
+          prev
+            ? {
+                ...prev,
+                loginSessionId: data.loginSessionId!,
+                message:
+                  data.message ||
+                  "Mã OTP mới đã được gửi tới email của bạn. Vui lòng kiểm tra hộp thư.",
+              }
+            : null,
+        );
+        showToast.success({
+          message: "Đã gửi lại mã OTP",
+          description: data.message || "Vui lòng kiểm tra hộp thư của bạn.",
+        });
+        return;
+      }
+
+      if (status === "LOGIN_SUCCESS" || (!status && data?.user)) {
+        setOtpChallenge(null);
+        await completeAuthenticatedSession();
+        return;
+      }
+
+      showToast.error({
+        message: "Không thể gửi lại OTP",
+        description:
+          data?.message || "Vui lòng quay lại và đăng nhập lại.",
+      });
+    } catch (err) {
+      handleLoginError(err, "Không thể gửi lại OTP");
+    } finally {
+      setResending(false);
     }
   };
 
@@ -114,117 +289,82 @@ export const LoginPage: React.FC = () => {
     <div className="vg-auth-stage">
       <div
         className="vg-auth-bg-photo"
-        style={{ backgroundImage: `url(${pageBgImg})` }}
+        style={{ backgroundImage: `url(${showcaseBgImg})` }}
         aria-hidden="true"
       />
       <div className="vg-auth-ambient" aria-hidden="true" />
 
-      <main className="vg-auth-shell" aria-labelledby="login-heading">
-        {/* Left Visual Showcase Pane */}
-        <section
-          className="vg-auth-showcase"
-          style={{ backgroundImage: `url(${showcaseBgImg})` }}
-          aria-label="Giới thiệu hệ thống Vinh Gia QLSX"
-        >
-          <div className="vg-auth-showcase-top">
-            <div className="vg-auth-brand-pill">
-              <img src={logoImg} alt="Vinh Gia Pottery" />
-              <span>VINH GIA POTTERY</span>
-            </div>
-            <div className="vg-auth-live-badge">
-              <span className="vg-auth-live-dot" aria-hidden="true" />
-              <span>Hệ thống nội bộ</span>
-            </div>
+      <main className="vg-auth-glass-card" aria-labelledby="login-heading">
+        <div className="vg-auth-brand">
+          <img
+            src={logoImg}
+            alt="Vinh Gia Pottery"
+            className="vg-auth-brand-logo"
+          />
+          <div className="vg-auth-brand-wordmark">
+            <span className="vg-brand-v">V</span>
+            <span className="vg-brand-dash" aria-hidden="true" />
+            <span className="vg-brand-name">MES</span>
           </div>
-
-          <div className="vg-auth-showcase-bottom">
-            <span className="vg-auth-showcase-eyebrow">
-              Production ERP Platform
-            </span>
-            <h2 className="vg-auth-showcase-title">Quản Lý Sản Xuất</h2>
-            <p className="vg-auth-showcase-desc">
-              Theo dõi sản lượng theo tổ, kiểm soát phát sinh lỗi theo công đoạn
-              và tổng hợp báo cáo KPI tại xưởng theo thời gian thực.
-            </p>
-
-            <div className="vg-auth-bento-strip">
-              {SHOWCASE_MODULES.map((mod) => {
-                const Icon = mod.icon;
-                return (
-                  <div className="vg-auth-bento-tile" key={mod.label}>
-                    <div className="vg-auth-bento-icon" aria-hidden="true">
-                      <Icon size={15} strokeWidth={2} />
-                    </div>
-                    <span className="vg-auth-bento-label">{mod.label}</span>
-                  </div>
-                );
-              })}
-            </div>
+          <div className="vg-auth-brand-sub">
+            MANUFACTURING EXECUTION SYSTEM
           </div>
-        </section>
+        </div>
 
-        {/* Right Clean White Form Pane */}
-        <section className="vg-auth-form-pane">
-          <div>
-            <div className="vg-auth-form-header">
-              <div className="vg-auth-form-badge">
-                <Sparkles size={13} aria-hidden="true" />
-                <span>Cổng đăng nhập Vinh Gia</span>
-              </div>
-              <h1 id="login-heading" className="vg-auth-form-title">
+        {!otpChallenge ? (
+          <>
+            <div className="vg-auth-greeting">
+              <h1 id="login-heading" className="vg-auth-greeting-title">
                 Chào mừng trở lại
               </h1>
-              <p className="vg-auth-form-subtitle">
-                Đăng nhập bằng tài khoản được cấp để truy cập hệ thống
+              <p className="vg-auth-greeting-sub">
+                Đăng nhập để tiếp tục làm việc
               </p>
             </div>
 
             <Form
-              form={form}
+              form={loginForm}
               layout="vertical"
               initialValues={{
-                email: "",
+                usernameOrEmail: "",
                 password: "",
                 remember: true,
               }}
-              onFinish={onFinish}
+              onFinish={onFinishLogin}
               requiredMark={false}
+              className="vg-auth-form"
             >
               <Form.Item
-                name="email"
-                label={
-                  <span style={{ fontWeight: 600, color: "#17212b" }}>
-                    Email
-                  </span>
-                }
+                name="usernameOrEmail"
+                label={<span className="vg-auth-label">Tài khoản</span>}
                 rules={[
-                  { required: true, message: "Vui lòng nhập email" },
-                  { type: "email", message: "Định dạng email không hợp lệ" },
+                  {
+                    required: true,
+                    message: "Vui lòng nhập tài khoản hoặc email",
+                  },
                 ]}
               >
                 <Input
                   className="vg-auth-input"
                   prefix={
-                    <Mail
+                    <User
                       size={16}
                       strokeWidth={1.9}
-                      style={{ color: "#64748b", marginRight: 6 }}
+                      style={{ color: "#94a3b8", marginRight: 6 }}
                       aria-hidden="true"
                     />
                   }
-                  placeholder="name@vinhgiapottery.com"
-                  autoComplete="email"
+                  placeholder="Nhập email hoặc tài khoản"
+                  autoComplete="username"
                 />
               </Form.Item>
 
               <Form.Item
                 name="password"
-                label={
-                  <span style={{ fontWeight: 600, color: "#17212b" }}>
-                    Mật khẩu
-                  </span>
-                }
-                rules={[{ required: true, message: "Vui lòng nhập mật khẩu" }]}
+                label={<span className="vg-auth-label">Mật khẩu</span>}
+                rules={[
+                  { required: true, message: "Vui lòng nhập mật khẩu" },
+                ]}
               >
                 <Input.Password
                   className="vg-auth-input"
@@ -232,7 +372,7 @@ export const LoginPage: React.FC = () => {
                     <Lock
                       size={16}
                       strokeWidth={1.9}
-                      style={{ color: "#64748b", marginRight: 6 }}
+                      style={{ color: "#94a3b8", marginRight: 6 }}
                       aria-hidden="true"
                     />
                   }
@@ -241,28 +381,21 @@ export const LoginPage: React.FC = () => {
                 />
               </Form.Item>
 
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginBottom: 22,
-                }}
-              >
+              <div className="vg-auth-options-row">
                 <Form.Item name="remember" valuePropName="checked" noStyle>
-                  <Checkbox style={{ color: "#475569" }}>
+                  <Checkbox className="vg-auth-remember">
                     Ghi nhớ đăng nhập
                   </Checkbox>
                 </Form.Item>
                 <Button
                   type="link"
                   size="small"
-                  style={{ padding: 0, fontWeight: 600 }}
+                  className="vg-auth-forgot"
                   onClick={() =>
-                    notification.info({
-                      message: "Thông báo",
+                    showToast.info({
+                      message: "Hỗ trợ mật khẩu",
                       description:
-                        "Chức năng quên mật khẩu sẽ được bổ sung sau.",
+                        "Vui lòng liên hệ Phòng CNTT (IT Support • Ext. 110) để được cấp lại mật khẩu.",
                     })
                   }
                 >
@@ -275,26 +408,114 @@ export const LoginPage: React.FC = () => {
                 htmlType="submit"
                 block
                 loading={loading}
-                className="vg-auth-submit"
+                className="vg-auth-submit-btn"
               >
-                <span>Đăng nhập</span>
-                {!loading && <ArrowRight size={17} aria-hidden="true" />}
+                <span>ĐĂNG NHẬP</span>
+                {!loading && <ArrowRight size={16} aria-hidden="true" />}
               </Button>
             </Form>
-          </div>
+          </>
+        ) : (
+          <div className="vg-otp-panel">
+            <div className="vg-otp-icon-badge" aria-hidden="true">
+              <MailCheck size={22} strokeWidth={2} />
+            </div>
 
-          <div className="vg-auth-form-footer">
-            <span className="vg-auth-security-note">
-              <ShieldCheck size={14} color="#15803d" aria-hidden="true" />
-              <span>Bảo mật phiên nội bộ</span>
-            </span>
-            <span>Phòng CNTT Vinh Gia</span>
+            <h1 id="login-heading" className="vg-otp-title">
+              NHẬP MÃ OTP
+            </h1>
+            <p className="vg-otp-subtitle">{otpChallenge.message}</p>
+            <div className="vg-otp-account-pill">
+              {otpChallenge.usernameOrEmail}
+            </div>
+
+            <Form
+              form={otpForm}
+              layout="vertical"
+              initialValues={{ otp: "" }}
+              onFinish={onFinishOtp}
+              requiredMark={false}
+            >
+              <div className="vg-otp-input-wrap">
+                <Form.Item
+                  name="otp"
+                  rules={[
+                    {
+                      required: true,
+                      message: "Vui lòng nhập đủ 6 chữ số OTP",
+                    },
+                    {
+                      len: 6,
+                      message: "Mã OTP phải gồm đúng 6 chữ số",
+                    },
+                  ]}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Input.OTP
+                    length={6}
+                    size="large"
+                    className="vg-otp-field"
+                    inputMode="numeric"
+                    formatter={(str) => str.replace(/\D/g, "")}
+                    autoFocus
+                  />
+                </Form.Item>
+              </div>
+
+              <div className="vg-otp-resend-row">
+                {resendSeconds > 0 ? (
+                  <span className="vg-otp-countdown">
+                    Gửi lại mã OTP ({resendSeconds}s)
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={resending || loading}
+                    className="vg-otp-resend-btn"
+                    onClick={onResendOtp}
+                  >
+                    {resending ? "Đang gửi lại mã..." : "Gửi lại mã OTP"}
+                  </button>
+                )}
+              </div>
+
+              <Button
+                type="primary"
+                htmlType="submit"
+                block
+                loading={loading}
+                className="vg-auth-submit-btn vg-otp-submit-btn"
+              >
+                <span>XÁC NHẬN OTP</span>
+              </Button>
+
+              <div className="vg-otp-back-wrap">
+                <button
+                  type="button"
+                  disabled={loading || resending}
+                  className="vg-otp-back-btn"
+                  onClick={() => {
+                    setOtpChallenge(null);
+                    setResendSeconds(0);
+                    otpForm.resetFields();
+                  }}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>Quay lại đăng nhập</span>
+                </button>
+              </div>
+            </Form>
           </div>
-        </section>
+        )}
+
+        <div className="vg-auth-support">
+          <div className="vg-auth-support-title">CẦN HỖ TRỢ?</div>
+          <div className="vg-auth-support-detail">IT Support • Ext. 110</div>
+        </div>
       </main>
 
-      <footer className="vg-auth-stage-copyright">
-        © {year} Vinh Gia Co., Ltd · Production ERP System
+      <footer className="vg-auth-footer">
+        Designed &amp; Developed by IT Department • © {year} Vinh Gia. All rights reserved.
       </footer>
     </div>
   );

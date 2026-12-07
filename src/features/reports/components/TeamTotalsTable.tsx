@@ -38,12 +38,19 @@ export const TeamTotalsTable: React.FC<TeamTotalsTableProps> = ({
   );
 
   const columns: ColumnsType<TeamTotalsRow> = [
-    { title: "Xưởng", dataIndex: "workshop_name", width: 160 },
-    { title: "Tổ", dataIndex: "team_name", width: 180 },
+    {
+      title: "STT",
+      key: "stt",
+      width: 60,
+      align: "center",
+      render: (_, __, idx) => idx + 1,
+    },
+    { title: "Xưởng", dataIndex: "workshop_name", width: 160, align: "center" },
+    { title: "Tổ", dataIndex: "team_name", width: 180, align: "center" },
     {
       title: "Tổng SL thực tế (bộ)",
       dataIndex: "total_qty_actual",
-      align: "right",
+      align: "center",
       render: (v: number) => (
         <span className="tabular-nums">{formatNumber(v)}</span>
       ),
@@ -51,7 +58,7 @@ export const TeamTotalsTable: React.FC<TeamTotalsTableProps> = ({
     {
       title: "Tổng SLSP theo năng suất",
       dataIndex: "total_slsp_nang_suat",
-      align: "right",
+      align: "center",
       render: (v: number, r) => (
         <div>
           <span className="tabular-nums">{formatNumber(v)}</span>
@@ -66,7 +73,7 @@ export const TeamTotalsTable: React.FC<TeamTotalsTableProps> = ({
     {
       title: "Tổng SLSP theo layout",
       dataIndex: "total_slsp_layout",
-      align: "right",
+      align: "center",
       render: (v: number, r) => (
         <div>
           <span className="tabular-nums">{formatNumber(v)}</span>
@@ -98,20 +105,20 @@ export const TeamTotalsTable: React.FC<TeamTotalsTableProps> = ({
           rows.length > 0 ? (
             <Table.Summary fixed>
               <Table.Summary.Row style={{ background: "#f8fafc", fontWeight: 700 }}>
-                <Table.Summary.Cell index={0} colSpan={2}>
+                <Table.Summary.Cell index={0} colSpan={3} align="center">
                   <Text strong>Tổng cộng</Text>
                 </Table.Summary.Cell>
-                <Table.Summary.Cell index={2} align="right">
+                <Table.Summary.Cell index={3} align="center">
                   <Text strong className="tabular-nums">
                     {formatNumber(totals.qty_actual)}
                   </Text>
                 </Table.Summary.Cell>
-                <Table.Summary.Cell index={3} align="right">
+                <Table.Summary.Cell index={4} align="center">
                   <Text strong className="tabular-nums">
                     {formatNumber(totals.slsp_nang_suat)}
                   </Text>
                 </Table.Summary.Cell>
-                <Table.Summary.Cell index={4} align="right">
+                <Table.Summary.Cell index={5} align="center">
                   <Text strong className="tabular-nums">
                     {formatNumber(totals.slsp_layout)}
                   </Text>

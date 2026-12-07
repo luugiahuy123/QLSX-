@@ -1,8 +1,21 @@
 import React, { useMemo } from "react";
 import { Card, Col, Empty, Row, Space, Statistic } from "antd";
-import type { EChartsCoreOption } from "echarts/core";
+import {
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+} from "recharts";
 import type { DataErrorRecord, ProductivityEntry } from "@/types/models";
-import { EChart } from "@/components/common/EChart";
+import {
+  DonutCenterLabel,
+  ModernTooltip,
+  type ChartTooltipPayloadItem,
+} from "@/components/charts/ModernChartKit";
+import { createSmartPieLabelRenderer } from "@/components/charts/SmartPieLabel";
+import { CHART_PALETTE, LEGEND_STYLE } from "@/components/charts/chartTheme";
 import {
   formatQty,
   getActualQty,
@@ -10,7 +23,7 @@ import {
 } from "../utils/reportQuantityUtils";
 
 interface RateRowItem {
-  team_id: number;
+  team_id: string;
   name: string;
   actual: number;
   errors: number;
@@ -55,49 +68,90 @@ export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({
     };
   }, [data, errors, entries]);
 
-  const option: EChartsCoreOption = useMemo(
-    () => ({
-      tooltip: {
-        trigger: "item",
-        formatter: (params: {
-          name: string;
-          value: number;
-          data?: { errors?: number; actual?: number };
-        }) =>
-          `${params.name}<br/>Tỷ lệ: <b>${params.value}%</b><br/>Lỗi quy đổi: <b>${formatQty(params.data?.errors ?? 0)}</b><br/>SL quy đổi: <b>${formatQty(params.data?.actual ?? 0)}</b>`,
-      },
-      legend: { type: "scroll", bottom: 0 },
-      series: [
+  const smartLabel = useMemo(
+    () =>
+      createSmartPieLabelRenderer(
+        slices.map((s, idx) => ({
+          value: s.value,
+          label: `${s.name}: ${s.value}%`,
+          color: CHART_PALETTE[idx % CHART_PALETTE.length],
+        })),
         {
-          name: "Tỷ lệ lỗi theo tổ",
-          type: "pie",
-          radius: ["40%", "70%"],
-          center: ["50%", "44%"],
-          label: { formatter: "{b}: {c}%" },
-          data: slices.map((s) => ({
-            name: s.name,
-            value: s.value,
-            errors: s.errors,
-            actual: s.actual,
-          })),
+          startAngle: 90,
+          endAngle: -270,
+          paddingAngle: 3,
+          minGap: 18,
         },
-      ],
-    }),
+      ),
     [slices],
   );
 
   return (
-    <Card
-      title="Tỷ lệ lỗi theo Tổ"
-      size="small"
-      className="vg-card"
-    >
+    <Card title="Tỷ lệ lỗi theo Tổ" size="small" className="vg-card">
       {totalActual <= 0 && totalErrors <= 0 ? (
         <Empty description="Không có dữ liệu tỷ lệ lỗi theo tổ" />
       ) : (
         <Row gutter={[16, 16]} align="middle">
           <Col xs={24} lg={16}>
-            <EChart option={option} style={{ height: 340 }} />
+            <div style={{ position: "relative", height: 380, width: "100%" }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={slices}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="44%"
+                    startAngle={90}
+                    endAngle={-270}
+                    innerRadius={60}
+                    outerRadius={96}
+                    paddingAngle={3}
+                    cornerRadius={5}
+                    stroke="#ffffff"
+                    strokeWidth={2}
+                    label={smartLabel}
+                    labelLine={false}
+                  >
+                    {slices.map((slice, idx) => (
+                      <Cell
+                        key={slice.team_id || slice.name}
+                        fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    content={({ active, payload }) => (
+                      <ModernTooltip
+                        active={active}
+                        payload={payload as ReadonlyArray<ChartTooltipPayloadItem<RateRowItem>>}
+                        titleFormatter={(_, items) => items[0]?.payload?.name ?? ""}
+                        rowsFormatter={(items) => {
+                          const d = items[0]?.payload;
+                          if (!d) return [];
+                          return [
+                            { label: "Tỷ lệ", value: `${d.value}%` },
+                            { label: "Lỗi quy đổi", value: formatQty(d.errors) },
+                            { label: "SL quy đổi", value: formatQty(d.actual) },
+                          ];
+                        }}
+                      />
+                    )}
+                  />
+                  <Legend
+                    verticalAlign="bottom"
+                    iconType="circle"
+                    wrapperStyle={{ ...LEGEND_STYLE, paddingTop: 8 }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <DonutCenterLabel
+                value={`${overallRate.toFixed(2)}%`}
+                subtitle="Toàn xưởng"
+                topPercent="44%"
+                valueColor="#0e6481"
+              />
+            </div>
           </Col>
           <Col xs={24} lg={8}>
             <Card size="small" style={{ background: "#f8fafc" }}>

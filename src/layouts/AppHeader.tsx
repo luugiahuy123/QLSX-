@@ -1,11 +1,14 @@
 import React, { useState } from "react";
-import { Avatar, Dropdown, Space, notification } from "antd";
+import { Avatar, Dropdown, Space } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { showToast } from "@/utils/toast";
 import type { MenuProps } from "antd";
 import { ChevronDown, KeyRound, LogOut, Settings, User } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useAuthStore, isAdminFlag } from "@/stores/authStore";
+import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
-import { resolveStoragePath } from "@/utils/storage";
+import { hrProfileService } from "@/services/hrProfileService";
+import { resolveHrAvatarUrl, resolveStoragePath } from "@/utils/storage";
 import { ChangePasswordModal } from "@/components/common/ChangePasswordModal";
 import defaultAvatar from "@/assets/images/avatar.png";
 
@@ -16,12 +19,51 @@ interface AppHeaderProps {
 export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const authUser = useAuthStore((s) => s.authUser);
+  const authorization = useAuthStore((s) => s.authorization);
+  const roles = useAuthStore((s) => s.rolesList);
+  const isAdmin = useAuthStore((s) => s.isAdmin());
   const logoutStore = useAuthStore((s) => s.logout);
-  const isAdmin = isAdminFlag(user?.is_admin);
   const [changePassOpen, setChangePassOpen] = useState(false);
 
+  const employeeCode = (
+    authorization?.employeeCode ||
+    authUser?.employeeCode ||
+    authUser?.employee_code ||
+    authUser?.employeeRef ||
+    authUser?.employee_ref ||
+    authUser?.msnv ||
+    user?.msnv ||
+    ""
+  ).trim();
+
+  const { data: hrProfile } = useQuery({
+    queryKey: ["hr-employee-profile", employeeCode],
+    queryFn: () => hrProfileService.getEmployeeByCode(employeeCode),
+    enabled: Boolean(employeeCode),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
   const avatarSrc =
-    resolveStoragePath(user?.avatar_url || user?.avatar) || defaultAvatar;
+    resolveHrAvatarUrl(hrProfile?.avatarPath) ||
+    resolveStoragePath(user?.avatar_url || user?.avatar) ||
+    defaultAvatar;
+
+  const displayName =
+    hrProfile?.fullName ||
+    authUser?.displayName ||
+    user?.name ||
+    authUser?.email ||
+    "Tài khoản";
+  const roleSubtitle =
+    hrProfile?.currentAssignment?.jobPositionName ||
+    hrProfile?.currentAssignment?.jobTitleName ||
+    (roles.length > 0
+      ? roles.map((r) => r.name).join(", ")
+      : isAdmin
+        ? "Quản trị hệ thống"
+        : authUser?.activeCompanyName || authUser?.email || "QLSX");
 
   const handleLogout = async () => {
     try {
@@ -30,7 +72,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
       // ignore remote logout failure
     } finally {
       logoutStore();
-      notification.success({
+      showToast.success({
         message: "Đăng xuất thành công",
       });
       navigate("/login", { replace: true });
@@ -116,10 +158,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
             style={{ lineHeight: 1.25, textAlign: "left" }}
           >
             <span style={{ fontWeight: 600, fontSize: 13, color: "#17212b" }}>
-              {user?.name || "Người dùng"}
+              {displayName}
             </span>
             <span style={{ fontSize: 11.5, color: "#64748b" }}>
-              {user?.position?.name || (isAdmin ? "Quản trị viên" : "Nhân viên")}
+              {roleSubtitle}
             </span>
           </Space>
           <ChevronDown size={14} color="#64748b" aria-hidden="true" />

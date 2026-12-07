@@ -3,6 +3,8 @@ import { App as AntdApp, ConfigProvider } from "antd";
 import viVN from "antd/locale/vi_VN";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router-dom";
+import { ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
 import dayjs from "dayjs";
 import "dayjs/locale/vi";
 import { antdTheme } from "@/theme/antdTheme";
@@ -39,6 +41,15 @@ export const App: React.FC = () => {
       <ConfigProvider locale={viVN} theme={antdTheme}>
         <AntdApp>
           <RouterProvider router={router} />
+          <ToastContainer
+            position="top-right"
+            autoClose={3500}
+            hideProgressBar={false}
+            newestOnTop
+            closeOnClick
+            pauseOnHover
+            theme="light"
+          />
         </AntdApp>
       </ConfigProvider>
     </QueryClientProvider>

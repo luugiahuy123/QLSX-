@@ -1,12 +1,32 @@
 import React, { useMemo, useState } from "react";
 import { Alert, Card, Col, Empty, Row, Select, Space, Statistic, Typography } from "antd";
-import type { EChartsCoreOption } from "echarts/core";
+import {
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+} from "recharts";
 import type { DataErrorRecord, ProductivityEntry, Stage, Team } from "@/types/models";
-import { EChart } from "@/components/common/EChart";
+import {
+  DonutCenterLabel,
+  ModernTooltip,
+  type ChartTooltipPayloadItem,
+} from "@/components/charts/ModernChartKit";
+import { createSmartPieLabelRenderer } from "@/components/charts/SmartPieLabel";
+import { CHART_PALETTE, LEGEND_STYLE } from "@/components/charts/chartTheme";
 import { aggregateStageErrorRate } from "../utils/reportAggregators";
 import { formatQty } from "../utils/reportQuantityUtils";
 
 const { Text } = Typography;
+
+interface StageSlice {
+  name: string;
+  errors: number;
+  actual: number;
+  value: number;
+}
 
 interface StageErrorRatePieProps {
   errors: DataErrorRecord[];
@@ -21,8 +41,8 @@ export const StageErrorRatePie: React.FC<StageErrorRatePieProps> = ({
   stages,
   teams,
 }) => {
-  const [teamId, setTeamId] = useState<number | undefined>();
-  const [stageIds, setStageIds] = useState<number[]>([]);
+  const [teamId, setTeamId] = useState<string | undefined>();
+  const [stageIds, setStageIds] = useState<string[]>([]);
 
   const { slices, totalErrors, totalActual, overallRate, issues } = useMemo(
     () =>
@@ -34,34 +54,21 @@ export const StageErrorRatePie: React.FC<StageErrorRatePieProps> = ({
     [errors, entries, stages, teamId, stageIds],
   );
 
-  const option: EChartsCoreOption = useMemo(
-    () => ({
-      tooltip: {
-        trigger: "item",
-        formatter: (params: {
-          name: string;
-          value: number;
-          data?: { errors?: number; actual?: number };
-        }) =>
-          `${params.name}<br/>Tỷ lệ: <b>${params.value}%</b><br/>Lỗi quy đổi: <b>${formatQty(params.data?.errors ?? 0)}</b><br/>SL quy đổi: <b>${formatQty(params.data?.actual ?? 0)}</b>`,
-      },
-      legend: { type: "scroll", bottom: 0 },
-      series: [
+  const smartLabel = useMemo(
+    () =>
+      createSmartPieLabelRenderer(
+        slices.map((s, idx) => ({
+          value: s.value,
+          label: `${s.name}: ${s.value}%`,
+          color: CHART_PALETTE[idx % CHART_PALETTE.length],
+        })),
         {
-          name: "Công đoạn",
-          type: "pie",
-          radius: ["35%", "68%"],
-          center: ["50%", "44%"],
-          label: { formatter: "{b}: {c}%" },
-          data: slices.map((s) => ({
-            name: s.name,
-            value: s.value,
-            errors: s.errors,
-            actual: s.actual,
-          })),
+          startAngle: 90,
+          endAngle: -270,
+          paddingAngle: 3,
+          minGap: 18,
         },
-      ],
-    }),
+      ),
     [slices],
   );
 
@@ -113,7 +120,65 @@ export const StageErrorRatePie: React.FC<StageErrorRatePieProps> = ({
       ) : (
         <Row gutter={[16, 16]} align="middle">
           <Col xs={24} lg={16}>
-            <EChart option={option} style={{ height: 340 }} />
+            <div style={{ position: "relative", height: 380, width: "100%" }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={slices}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="44%"
+                    startAngle={90}
+                    endAngle={-270}
+                    innerRadius={58}
+                    outerRadius={94}
+                    paddingAngle={3}
+                    cornerRadius={5}
+                    stroke="#ffffff"
+                    strokeWidth={2}
+                    label={smartLabel}
+                    labelLine={false}
+                  >
+                    {slices.map((slice, idx) => (
+                      <Cell
+                        key={slice.name}
+                        fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    content={({ active, payload }) => (
+                      <ModernTooltip
+                        active={active}
+                        payload={payload as ReadonlyArray<ChartTooltipPayloadItem<StageSlice>>}
+                        titleFormatter={(_, items) => items[0]?.payload?.name ?? ""}
+                        rowsFormatter={(items) => {
+                          const d = items[0]?.payload;
+                          if (!d) return [];
+                          return [
+                            { label: "Tỷ lệ", value: `${d.value}%` },
+                            { label: "Lỗi quy đổi", value: formatQty(d.errors) },
+                            { label: "SL quy đổi", value: formatQty(d.actual) },
+                          ];
+                        }}
+                      />
+                    )}
+                  />
+                  <Legend
+                    verticalAlign="bottom"
+                    iconType="circle"
+                    wrapperStyle={{ ...LEGEND_STYLE, paddingTop: 8 }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <DonutCenterLabel
+                value={`${overallRate.toFixed(2)}%`}
+                subtitle="Tỷ lệ lỗi chung"
+                topPercent="44%"
+                valueColor="#0e6481"
+              />
+            </div>
           </Col>
           <Col xs={24} lg={8}>
             <Card size="small" style={{ background: "#f8fafc" }}>

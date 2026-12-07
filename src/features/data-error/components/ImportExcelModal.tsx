@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { Alert, Button, Modal, Space, Table, Tag, Typography, Upload, notification } from "antd";
+import axios from "axios";
+import { Alert, Button, Modal, Space, Table, Tag, Typography, Upload } from "antd";
+import { showToast } from "@/utils/toast";
 import type { UploadProps } from "antd";
 import { InboxOutlined } from "@ant-design/icons";
 import * as XLSX from "xlsx";
@@ -9,8 +11,12 @@ import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
 import { errorCodeService } from "@/services/errorCodeService";
 import { stageService } from "@/services/stageService";
-import { dataErrorService } from "@/services/dataErrorService";
-import { extractAxiosErrorMessage } from "@/utils/errors";
+import {
+  dataErrorService,
+  type DataErrorBulkInsertErrorResponse,
+  type DataErrorBulkInsertRowError,
+} from "@/services/dataErrorService";
+import { extractQlsxMutationError } from "@/utils/errors";
 import { cleanTextKey } from "../utils/bundleConversion";
 
 dayjs.extend(customParseFormat);
@@ -123,12 +129,21 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ParsedErrorRow[]>([]);
   const [headerError, setHeaderError] = useState<string | null>(null);
+  const [serverErrorMessage, setServerErrorMessage] = useState<string | null>(null);
+  const [serverRowErrors, setServerRowErrors] = useState<
+    DataErrorBulkInsertRowError[]
+  >([]);
   const [submitting, setSubmitting] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(20);
 
   const resetState = () => {
     setFileName("");
     setRows([]);
     setHeaderError(null);
+    setServerErrorMessage(null);
+    setServerRowErrors([]);
+    setTablePage(1);
   };
 
   const handleFile = async (file: File) => {
@@ -247,8 +262,13 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
 
         const slRaw = String(getVal(line, "sl_loi") ?? "").trim();
         const slNum = slRaw !== "" ? Number(slRaw) : NaN;
-        if (slRaw === "" || !Number.isFinite(slNum)) {
-          errs.push("SL lỗi không hợp lệ");
+        if (
+          slRaw === "" ||
+          !Number.isFinite(slNum) ||
+          !Number.isInteger(slNum) ||
+          slNum < 0
+        ) {
+          errs.push("SL lỗi phải là số nguyên không âm");
         }
 
         const huyRaw = String(getVal(line, "huy") ?? "").trim();
@@ -314,7 +334,7 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
       setRows(parsed);
     } catch (err) {
       setHeaderError(
-        `Không đọc được tệp: ${extractAxiosErrorMessage(err)}`,
+        `Không đọc được tệp: ${extractQlsxMutationError(err, "File không hợp lệ")}`,
       );
     }
   };
@@ -327,6 +347,8 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
   const handleConfirm = async () => {
     if (rows.length === 0 || invalidCount > 0 || headerError) return;
     setSubmitting(true);
+    setServerErrorMessage(null);
+    setServerRowErrors([]);
     try {
       const [workshops, teams, errorCodes, stages] = await Promise.all([
         workshopService.listAll(),
@@ -350,28 +372,34 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
         );
       };
 
-      const resolveTeam = (wid: number, text: string) => {
+      const resolveTeam = (wid: string, text: string) => {
         const slug = viSlug(text);
-        const scoped = teams.filter((t) => Number(t.workshop_id) === Number(wid));
+        const scoped = teams.filter((t) => String(t.workshop_id) === String(wid));
         return (
           scoped.find((t) => viSlug(t.code) === slug) ||
           scoped.find((t) => viSlug(t.name) === slug)
         );
       };
 
-      const precheckErrors: string[] = [];
+      const precheckByRow = new Map<number, string[]>();
+      const pushRowErr = (rowNum: number, msg: string) => {
+        const list = precheckByRow.get(rowNum) ?? [];
+        list.push(msg);
+        precheckByRow.set(rowNum, list);
+      };
       const payloadRows: Record<string, unknown>[] = [];
 
       for (const r of rows) {
         const ws = resolveWorkshop(r.xuong);
         if (!ws) {
-          precheckErrors.push(`Dòng ${r.__row}: Không tìm thấy Xưởng '${r.xuong}'`);
+          pushRowErr(r.__row, `Không tìm thấy Xưởng '${r.xuong}'`);
           continue;
         }
         const tm = resolveTeam(ws.id, r.to_nhom);
         if (!tm) {
-          precheckErrors.push(
-            `Dòng ${r.__row}: Không tìm thấy Tổ '${r.to_nhom}' thuộc xưởng '${ws.name}'`,
+          pushRowErr(
+            r.__row,
+            `Không tìm thấy Tổ '${r.to_nhom}' thuộc xưởng '${ws.name}'`,
           );
           continue;
         }
@@ -382,17 +410,13 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
         let codeBad = false;
         codes.forEach((c, i) => {
           if (c && !errorCodeSet.has(c.trim().toUpperCase())) {
-            precheckErrors.push(
-              `Dòng ${r.__row}: Mã lỗi ${i + 1} '${c}' không tồn tại`,
-            );
+            pushRowErr(r.__row, `Mã lỗi ${i + 1} '${c}' không tồn tại`);
             codeBad = true;
           }
         });
         stageList.forEach((s, i) => {
           if (s && !stageCodeSet.has(s.trim().toUpperCase())) {
-            precheckErrors.push(
-              `Dòng ${r.__row}: Công đoạn PS ${i + 1} '${s}' không tồn tại`,
-            );
+            pushRowErr(r.__row, `Công đoạn PS ${i + 1} '${s}' không tồn tại`);
             codeBad = true;
           }
         });
@@ -405,37 +429,86 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
           team_id: tm.id,
           order_no: r.order_no,
           item_code: r.item_code,
-          error_qty: Number(r.error_qty ?? 0),
+          error_qty: Math.trunc(Number(r.error_qty ?? 0)),
           error_code_1: r.error_code_1,
           error_stage_1: r.error_stage_1,
           error_code_2: r.error_code_2,
           error_stage_2: r.error_stage_2,
           error_code_3: r.error_code_3,
           error_stage_3: r.error_stage_3,
-          is_scrapped: r.is_scrapped,
+          is_scrapped: Boolean(r.is_scrapped),
         });
       }
 
-      if (precheckErrors.length > 0) {
-        notification.error({
+      if (precheckByRow.size > 0) {
+        const rowErrList: DataErrorBulkInsertRowError[] = Array.from(
+          precheckByRow.entries(),
+        ).map(([row, errors]) => ({ row, errors }));
+        setServerErrorMessage("Dữ liệu không khớp danh mục hệ thống");
+        setServerRowErrors(rowErrList);
+        setRows((prev) =>
+          prev.map((row) => {
+            const matched = precheckByRow.get(row.__row);
+            if (!matched || matched.length === 0) return row;
+            return {
+              ...row,
+              errors: Array.from(new Set([...row.errors, ...matched])),
+            };
+          }),
+        );
+        showToast.error({
           message: "Dữ liệu không khớp danh mục hệ thống",
-          description: precheckErrors.slice(0, 5).join(" | "),
+          description: `Có ${rowErrList.length} dòng không khớp danh mục. Vui lòng xem chi tiết bên dưới.`,
         });
         return;
       }
 
-      await dataErrorService.bulkInsert(payloadRows);
-      notification.success({
+      const { data } = await dataErrorService.bulkInsert(payloadRows);
+      const insertedCount = data?.inserted_count ?? payloadRows.length;
+      showToast.success({
         message: "Import dữ liệu lỗi thành công",
-        description: `Đã nhập ${payloadRows.length} dòng.`,
+        description: `Đã nhập ${insertedCount} dòng.`,
       });
       resetState();
       onSuccess();
     } catch (err) {
-      notification.error({
-        message: "Import dữ liệu lỗi thất bại",
-        description: extractAxiosErrorMessage(err),
-      });
+      if (axios.isAxiosError(err) && err.response?.status === 422) {
+        const respData = err.response.data as
+          | DataErrorBulkInsertErrorResponse
+          | undefined;
+        const rowErrs = Array.isArray(respData?.errors) ? respData.errors : [];
+        const errMsg =
+          respData?.message || "File import có lỗi, vui lòng kiểm tra chi tiết.";
+        setServerErrorMessage(errMsg);
+        setServerRowErrors(rowErrs);
+        if (rowErrs.length > 0) {
+          const errorByRow = new Map<number, string[]>();
+          for (const item of rowErrs) {
+            const list = Array.isArray(item.errors) ? item.errors : [];
+            const existing = errorByRow.get(item.row) ?? [];
+            errorByRow.set(item.row, [...existing, ...list]);
+          }
+          setRows((prev) =>
+            prev.map((row) => {
+              const matched = errorByRow.get(row.__row);
+              if (!matched || matched.length === 0) return row;
+              return {
+                ...row,
+                errors: Array.from(new Set([...row.errors, ...matched])),
+              };
+            }),
+          );
+        }
+        showToast.error({
+          message: "Import dữ liệu lỗi thất bại",
+          description: errMsg,
+        });
+      } else {
+        showToast.error({
+          message: "Import dữ liệu lỗi thất bại",
+          description: extractQlsxMutationError(err),
+        });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -507,14 +580,56 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
 
         {headerError && <Alert type="error" showIcon message={headerError} />}
 
+        {(serverErrorMessage || serverRowErrors.length > 0) && (
+          <Alert
+            type="error"
+            showIcon
+            message={
+              serverErrorMessage ||
+              "File import có lỗi, vui lòng kiểm tra chi tiết."
+            }
+            description={
+              serverRowErrors.length > 0 ? (
+                <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 4 }}>
+                  {serverRowErrors.map((item) => (
+                    <div key={item.row} style={{ marginBottom: 6 }}>
+                      <Text strong>Dòng {item.row}:</Text>
+                      <ul style={{ margin: "2px 0 0 18px", padding: 0 }}>
+                        {(item.errors || []).map((msg, idx) => (
+                          <li key={idx}>{msg}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : undefined
+            }
+          />
+        )}
+
         {rows.length > 0 && (
           <Table<ParsedErrorRow>
             rowKey="__row"
             size="small"
             dataSource={rows.slice(0, 800)}
-            scroll={{ x: 1100, y: 340 }}
-            pagination={{ pageSize: 20, showSizeChanger: true }}
+            scroll={{ x: 1160, y: 340 }}
+            pagination={{
+              current: tablePage,
+              pageSize: tablePageSize,
+              showSizeChanger: true,
+              onChange: (p, ps) => {
+                setTablePage(p);
+                setTablePageSize(ps);
+              },
+            }}
             columns={[
+              {
+                title: "STT",
+                key: "stt",
+                width: 60,
+                align: "center",
+                render: (_, __, idx) => (tablePage - 1) * tablePageSize + idx + 1,
+              },
               { title: "Dòng", dataIndex: "__row", width: 64, align: "center" },
               {
                 title: "Ngày SX",
@@ -522,18 +637,18 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
                 width: 105,
                 align: "center",
               },
-              { title: "Xưởng", dataIndex: "xuong", width: 90 },
-              { title: "Tổ", dataIndex: "to_nhom", width: 90 },
-              { title: "Đơn hàng", dataIndex: "order_no", width: 120 },
-              { title: "Mã hàng", dataIndex: "item_code", width: 150 },
+              { title: "Xưởng", dataIndex: "xuong", width: 90, align: "center" },
+              { title: "Tổ", dataIndex: "to_nhom", width: 90, align: "center" },
+              { title: "Đơn hàng", dataIndex: "order_no", width: 120, align: "center" },
+              { title: "Mã hàng", dataIndex: "item_code", width: 150, align: "center" },
               {
                 title: "SL lỗi",
                 dataIndex: "error_qty",
                 width: 80,
-                align: "right",
+                align: "center",
               },
-              { title: "Mã lỗi 1", dataIndex: "error_code_1", width: 85 },
-              { title: "CĐ PS 1", dataIndex: "error_stage_1", width: 85 },
+              { title: "Mã lỗi 1", dataIndex: "error_code_1", width: 85, align: "center" },
+              { title: "CĐ PS 1", dataIndex: "error_stage_1", width: 85, align: "center" },
               {
                 title: "Hủy",
                 dataIndex: "is_scrapped",
@@ -544,11 +659,23 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
               {
                 title: "Kiểm tra",
                 key: "status",
+                align: "left",
                 render: (_, rec) =>
                   rec.errors.length === 0 ? (
                     <Tag color="green">Hợp lệ</Tag>
                   ) : (
-                    <Tag color="red">{rec.errors.join("; ")}</Tag>
+                    <div
+                      style={{
+                        color: "#cf1322",
+                        fontSize: 12.5,
+                        whiteSpace: "normal",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {rec.errors.map((errMsg, idx) => (
+                        <div key={idx}>• {errMsg}</div>
+                      ))}
+                    </div>
                   ),
               },
             ]}

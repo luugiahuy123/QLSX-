@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   DatePicker,
@@ -7,31 +8,27 @@ import {
   Select,
   Table,
   Typography,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { BarChart3 } from "lucide-react";
 import type { Dayjs } from "dayjs";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
-import { productivityEntryService } from "@/services/productivityEntryService";
-import { standardDailyProductivityService } from "@/services/standardDailyProductivityService";
-import { layoutStandardProductivityService } from "@/services/layoutStandardProductivityService";
-import { standardCoefficientService } from "@/services/standardCoefficientService";
-import { layoutCoefficientService } from "@/services/layoutCoefficientService";
-import type { Team, Workshop } from "@/types/models";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { PageHeader } from "@/components/common/PageHeader";
-import { toCode, toLayoutKey } from "@/features/productivity/utils/productivityCalc";
 import {
-  buildDataDaysMap,
-  buildTeamDailyRows,
-  buildTeamLayoutRows,
-  buildTeamTotalsRows,
-  groupProductivityByWTT,
-  toFiniteNumber,
-  type ProductivityReportRow,
+  productivityReportService,
+  type ProductivityReportQueryParams,
+} from "@/services/productivityReportService";
+import type { Team, Workshop } from "@/types/models";
+import { useAuthStore } from "@/stores/authStore";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { PageHeader } from "@/components/common/PageHeader";
+import type {
+  ProductivityReportRow,
+  TeamDailySummaryRow,
+  TeamLayoutSummaryRow,
+  TeamTotalsRow,
 } from "../utils/reportAggregators";
 import { TeamTotalsTable } from "../components/TeamTotalsTable";
 import { TeamKpiComboDonutCard } from "../components/TeamKpiComboDonutCard";
@@ -46,46 +43,47 @@ function formatInt(num: unknown): string {
 }
 
 export const ProductivityReportPage: React.FC = () => {
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canView = hasPermission("productivity-reports.view");
+
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
 
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [workshopId, setWorkshopId] = useState<number | undefined>();
-  const [teamId, setTeamId] = useState<number | undefined>();
+  const [workshopId, setWorkshopId] = useState<string | undefined>();
+  const [teamId, setTeamId] = useState<string | undefined>();
   const [searchItem, setSearchItem] = useState("");
 
   const [loading, setLoading] = useState(false);
-  const [reportRows, setReportRows] = useState<ProductivityReportRow[]>([]);
-  const [dataDaysMap, setDataDaysMap] = useState<Map<string, number>>(
-    () => new Map(),
-  );
-  const [stdDailyMap, setStdDailyMap] = useState<Map<number, number | null>>(
-    () => new Map(),
-  );
-  const [stdLayoutMap, setStdLayoutMap] = useState<Map<number, number | null>>(
-    () => new Map(),
+  const [detailRows, setDetailRows] = useState<ProductivityReportRow[]>([]);
+  const [teamTotalsRows, setTeamTotalsRows] = useState<TeamTotalsRow[]>([]);
+  const [teamDailyRows, setTeamDailyRows] = useState<TeamDailySummaryRow[]>([]);
+  const [teamLayoutRows, setTeamLayoutRows] = useState<TeamLayoutSummaryRow[]>(
+    [],
   );
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
+    if (!canView) return;
     Promise.all([workshopService.listAll(), teamService.listAll()])
       .then(([ws, tm]) => {
         setWorkshops(ws);
         setTeams(tm);
       })
       .catch(() => {});
-  }, []);
+  }, [canView]);
 
   const filteredTeams = useMemo(() => {
     if (workshopId === undefined) return teams;
-    return teams.filter((t) => Number(t.workshop_id) === Number(workshopId));
+    return teams.filter((t) => String(t.workshop_id) === String(workshopId));
   }, [teams, workshopId]);
 
   const buildReport = useCallback(async () => {
+    if (!canView) return;
     if (!dateRange || !dateRange[0] || !dateRange[1]) {
-      message.warning("Vui lòng chọn khoảng ngày cần xem báo cáo.");
+      showToast.warning("Vui lòng chọn khoảng ngày cần xem báo cáo.");
       return;
     }
 
@@ -97,7 +95,7 @@ export const ProductivityReportPage: React.FC = () => {
 
     setLoading(true);
     try {
-      const params: Record<string, unknown> = {
+      const params: ProductivityReportQueryParams = {
         date_from: dFrom.format("YYYY-MM-DD"),
         date_to: dTo.format("YYYY-MM-DD"),
       };
@@ -105,96 +103,21 @@ export const ProductivityReportPage: React.FC = () => {
       if (teamId !== undefined) params.team_id = teamId;
       if (searchItem.trim()) params.item_code = searchItem.trim();
 
-      const [entries, stdDailyList, stdLayoutList, stdCoeffList, layoutCoeffList] =
-        await Promise.all([
-          productivityEntryService.listAll(params),
-          standardDailyProductivityService.listAll(),
-          layoutStandardProductivityService.listAll(),
-          standardCoefficientService.listAll(),
-          layoutCoefficientService.listAll(),
-        ]);
-
-      const nextStdDaily = new Map<number, number | null>();
-      for (const r of stdDailyList) {
-        nextStdDaily.set(Number(r.team_id), toFiniteNumber(r.std_qty));
-      }
-      setStdDailyMap(nextStdDaily);
-
-      const nextStdLayout = new Map<number, number | null>();
-      for (const r of stdLayoutList) {
-        nextStdLayout.set(Number(r.team_id), toFiniteNumber(r.layout_std_qty));
-      }
-      setStdLayoutMap(nextStdLayout);
-
-      const stdCoeffMap = new Map<string, number>();
-      for (const r of stdCoeffList) {
-        const c = toCode(r.item_code);
-        const v = toFiniteNumber(r.coefficient);
-        if (c && v !== null) stdCoeffMap.set(c, v);
-      }
-
-      const layoutRatioMap = new Map<string, number>();
-      for (const r of layoutCoeffList) {
-        const k = toLayoutKey(r.item_code);
-        const v = toFiniteNumber(r.layout_ratio);
-        if (k && v !== null) layoutRatioMap.set(k, v);
-      }
-
-      setDataDaysMap(buildDataDaysMap(entries));
-      setReportRows(
-        groupProductivityByWTT(
-          entries,
-          workshops,
-          teams,
-          stdCoeffMap,
-          layoutRatioMap,
-        ),
-      );
+      const res = await productivityReportService.getReport(params);
+      setDetailRows(res.detail_rows);
+      setTeamTotalsRows(res.team_totals);
+      setTeamDailyRows(res.team_daily_rows);
+      setTeamLayoutRows(res.team_layout_rows);
       setCurrentPage(1);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải báo cáo năng suất",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
     }
-  }, [dateRange, workshopId, teamId, searchItem, workshops, teams]);
-
-  const filteredRows = useMemo(() => {
-    const q = searchItem.trim().toLowerCase();
-    return reportRows.filter((r) => {
-      if (workshopId !== undefined && Number(r.workshop_id) !== Number(workshopId)) {
-        return false;
-      }
-      if (teamId !== undefined && Number(r.team_id) !== Number(teamId)) {
-        return false;
-      }
-      if (q) {
-        const hit =
-          r.item_code.toLowerCase().includes(q) ||
-          r.workshop_name.toLowerCase().includes(q) ||
-          r.team_name.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
-      return true;
-    });
-  }, [reportRows, searchItem, workshopId, teamId]);
-
-  const teamTotalsRows = useMemo(
-    () => buildTeamTotalsRows(filteredRows),
-    [filteredRows],
-  );
-
-  const teamDailyRows = useMemo(
-    () => buildTeamDailyRows(teamTotalsRows, dataDaysMap, stdDailyMap),
-    [teamTotalsRows, dataDaysMap, stdDailyMap],
-  );
-
-  const teamLayoutRows = useMemo(
-    () => buildTeamLayoutRows(teamTotalsRows, dataDaysMap, stdLayoutMap),
-    [teamTotalsRows, dataDaysMap, stdLayoutMap],
-  );
+  }, [canView, dateRange, workshopId, teamId, searchItem]);
 
   const columns: ColumnsType<ProductivityReportRow> = [
     {
@@ -246,11 +169,31 @@ export const ProductivityReportPage: React.FC = () => {
     },
   ];
 
+  if (!canView) {
+    return (
+      <div className="vg-page-shell">
+        <PageHeader
+          title="Báo cáo năng suất"
+          subtitle="Tổng hợp sản lượng theo mã hàng, theo tổ và so sánh KPI năng suất / layout"
+          icon={<BarChart3 size={20} />}
+        />
+        <Card className="vg-card">
+          <Alert
+            type="warning"
+            showIcon
+            message="Bạn không có quyền xem báo cáo năng suất (PRODUCTIVITY-REPORTS.VIEW)."
+          />
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="vg-page-shell">
       <PageHeader
         title="Báo cáo năng suất"
         subtitle="Tổng hợp sản lượng theo mã hàng, theo tổ và so sánh KPI năng suất / layout"
+        icon={<BarChart3 size={20} />}
       />
 
       <Card className="vg-card" size="small">
@@ -278,8 +221,8 @@ export const ProductivityReportPage: React.FC = () => {
               onChange={(wid) => {
                 setWorkshopId(wid);
                 if (wid !== undefined && teamId !== undefined) {
-                  const t = teams.find((x) => Number(x.id) === Number(teamId));
-                  if (t && Number(t.workshop_id) !== Number(wid)) {
+                  const t = teams.find((x) => String(x.id) === String(teamId));
+                  if (t && String(t.workshop_id) !== String(wid)) {
                     setTeamId(undefined);
                   }
                 }
@@ -303,7 +246,7 @@ export const ProductivityReportPage: React.FC = () => {
               onChange={(tid) => {
                 setTeamId(tid);
                 if (tid !== undefined) {
-                  const t = teams.find((x) => Number(x.id) === Number(tid));
+                  const t = teams.find((x) => String(x.id) === String(tid));
                   if (t?.workshop_id) setWorkshopId(t.workshop_id);
                 }
                 setCurrentPage(1);
@@ -356,7 +299,7 @@ export const ProductivityReportPage: React.FC = () => {
           size="small"
           loading={loading}
           columns={columns}
-          dataSource={filteredRows}
+          dataSource={detailRows}
           scroll={{ x: 1050 }}
           pagination={{
             current: currentPage,

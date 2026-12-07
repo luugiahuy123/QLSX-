@@ -7,8 +7,8 @@ import {
   Input,
   Progress,
   Typography,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import { LockOutlined, LogoutOutlined } from "@ant-design/icons";
 import axios from "axios";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -68,7 +68,7 @@ export const ChangePasswordFirstTimePage: React.FC = () => {
         password_confirmation: values.password_confirmation,
       });
       patchUser({ is_first_password_changed: 1 });
-      notification.success({
+      showToast.success({
         message: "Cập nhật mật khẩu thành công",
         description: "Bạn có thể bắt đầu sử dụng hệ thống.",
       });
@@ -89,7 +89,7 @@ export const ChangePasswordFirstTimePage: React.FC = () => {
           return;
         }
       }
-      notification.error({
+      showToast.error({
         message: "Đổi mật khẩu thất bại",
         description: extractAxiosErrorMessage(err),
       });

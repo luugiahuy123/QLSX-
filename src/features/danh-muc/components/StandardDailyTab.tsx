@@ -5,19 +5,27 @@ import {
   InputNumber,
   Modal,
   Select,
+  Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+} from "@ant-design/icons";
 import dayjs from "dayjs";
 import { standardDailyProductivityService } from "@/services/standardDailyProductivityService";
 import { teamService } from "@/services/teamService";
 import type { StandardDailyProductivity, Team } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 function formatNumber(val: unknown, digits = 4): string {
   if (val === null || val === undefined || val === "") return "—";
@@ -28,20 +36,24 @@ function formatNumber(val: unknown, digits = 4): string {
 
 export const StandardDailyTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("NSTN-ADD");
-  const canEdit = hasPermission("NSTN-EDIT");
-  const canDelete = hasPermission("NSTN-DELETE");
+  const canAdd = hasPermission("standard-daily-productivities.create");
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<StandardDailyProductivity>();
+  const canEdit = hasPermission("standard-daily-productivities.update");
+  const canDelete = hasPermission("standard-daily-productivities.delete");
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [rows, setRows] = useState<StandardDailyProductivity[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<StandardDailyProductivity | null>(
     null,
   );
-  const [form] = Form.useForm<{ team_id: number; std_qty: number | null }>();
+  const [form] = Form.useForm<{ team_id: string; std_qty: number | null }>();
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -50,12 +62,20 @@ export const StandardDailyTab: React.FC = () => {
         standardDailyProductivityService.listAll(),
         teamService.listAll(),
       ]);
+      const teamMap = new Map<string, Team>(
+        teamList.map((t) => [String(t.id), t]),
+      );
       setTeams(teamList);
-      setRows(list);
+      setRows(
+        list.map((r) => ({
+          ...r,
+          team: r.team ?? teamMap.get(String(r.team_id)) ?? null,
+        })),
+      );
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải năng suất theo nhân công",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
@@ -67,13 +87,13 @@ export const StandardDailyTab: React.FC = () => {
   }, [loadData]);
 
   const usedTeamIds = useMemo(
-    () => new Set(rows.map((r) => Number(r.team_id))),
+    () => new Set(rows.map((r) => String(r.team_id))),
     [rows],
   );
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm.");
+      showToast.warning("Bạn không có quyền thêm.");
       return;
     }
     setEditing(null);
@@ -83,36 +103,47 @@ export const StandardDailyTab: React.FC = () => {
 
   const openEdit = (r: StandardDailyProductivity) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa.");
+      showToast.warning("Bạn không có quyền sửa.");
       return;
     }
     setEditing(r);
     form.setFieldsValue({
       team_id: r.team_id,
-      std_qty: r.std_qty != null ? Number(r.std_qty) : null,
+      std_qty:
+        r.std_qty !== null && r.std_qty !== undefined && r.std_qty !== ""
+          ? Number(r.std_qty)
+          : null,
     });
     setModalOpen(true);
   };
 
   const handleSubmit = async () => {
+    if (editing && !canEdit) {
+      showToast.warning("Bạn không có quyền sửa.");
+      return;
+    }
+    if (!editing && !canAdd) {
+      showToast.warning("Bạn không có quyền thêm.");
+      return;
+    }
     const values = form.getFieldsValue();
     if (!values.team_id) {
-      message.warning("Vui lòng chọn tổ.");
+      showToast.warning("Vui lòng chọn tổ.");
       return;
     }
     setSubmitting(true);
     try {
       await standardDailyProductivityService.upsert({
-        team_id: Number(values.team_id),
+        team_id: String(values.team_id),
         std_qty: values.std_qty ?? null,
       });
-      notification.success({ message: "Lưu năng suất theo nhân công thành công" });
+      showToast.success({ message: "Lưu năng suất theo nhân công thành công" });
       setModalOpen(false);
       await loadData();
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Lưu thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
@@ -130,23 +161,67 @@ export const StandardDailyTab: React.FC = () => {
       async onOk() {
         try {
           await standardDailyProductivityService.deleteByTeam(row.team_id);
-          notification.success({ message: "Đã xoá bản ghi" });
+          showToast.success({ message: "Đã xoá bản ghi" });
           await loadData();
         } catch (err) {
-          notification.error({
+          showToast.error({
             message: "Xoá thất bại",
-            description: extractAxiosErrorMessage(err),
+            description: extractQlsxMutationError(err),
           });
         }
       },
     });
   };
 
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows,
+      sheetName: "NS nhan cong",
+      fileNamePrefix: "DanhMuc_NangSuatNhanCong",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        {
+          header: "Tổ",
+          width: 28,
+          value: (r) =>
+            r.team?.name ? `${r.team.name} (${r.team.code})` : r.team_id,
+        },
+        {
+          header: "Số lượng chuẩn",
+          width: 18,
+          value: (r) => toExportNumber(r.std_qty),
+        },
+        {
+          header: "Người cập nhật",
+          width: 22,
+          value: (r) => r.updated_by || "",
+        },
+        {
+          header: "Cập nhật lúc",
+          width: 18,
+          value: (r) =>
+            r.updated_at ? dayjs(r.updated_at).format("DD/MM/YYYY HH:mm") : "",
+        },
+      ],
+    });
+  };
+
   const columns: ColumnsType<StandardDailyProductivity> = [
+    {
+      title: "STT",
+      key: "stt",
+      width: 80,
+      align: "center",
+      render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
+    },
     {
       title: "Tổ",
       key: "team",
+      width: "30%",
       align: "center",
+      onCell: () => ({
+        style: { whiteSpace: "normal", wordBreak: "break-word" },
+      }),
       render: (_, record) =>
         record.team?.name
           ? `${record.team.name} (${record.team.code})`
@@ -156,7 +231,8 @@ export const StandardDailyTab: React.FC = () => {
       title: "Số lượng chuẩn",
       key: "std_qty",
       dataIndex: "std_qty",
-      align: "right",
+      width: "22%",
+      align: "center",
       render: (v: unknown) => (
         <span className="tabular-nums">{formatNumber(v, 4)}</span>
       ),
@@ -165,32 +241,21 @@ export const StandardDailyTab: React.FC = () => {
       title: "Người cập nhật",
       key: "updated_by",
       dataIndex: "updated_by",
+      width: "24%",
       align: "center",
+      onCell: () => ({
+        style: { whiteSpace: "normal", wordBreak: "break-word" },
+      }),
       render: (v: unknown) => (v as string) || "—",
     },
     {
       title: "Cập nhật lúc",
       key: "updated_at",
       dataIndex: "updated_at",
+      width: "20%",
       align: "center",
       render: (v: string | null) =>
         v ? dayjs(v).format("DD/MM/YYYY HH:mm") : "—",
-    },
-    {
-      title: "Thao tác",
-      key: "actions",
-      width: 130,
-      align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmOnDelete={false}
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record)}
-        />
-      ),
     },
   ];
 
@@ -200,9 +265,18 @@ export const StandardDailyTab: React.FC = () => {
         className="vg-filter-bar"
         style={{ justifyContent: "space-between", marginBottom: 14 }}
       >
-        <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
-          Tải lại
-        </Button>
+        <Space wrap>
+          <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
+            Tải lại
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={rows.length === 0}
+          >
+            Xuất Excel
+          </Button>
+        </Space>
         {canAdd && (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             Thêm năng suất chuẩn
@@ -216,7 +290,45 @@ export const StandardDailyTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={rows}
-        pagination={{ pageSize: 20, showSizeChanger: true }}
+        onRow={getRowProps}
+        pagination={{
+          current: currentPage,
+          pageSize,
+          showSizeChanger: true,
+          onChange: (p, ps) => {
+            setCurrentPage(p);
+            setPageSize(ps);
+          },
+        }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  onClick: () => handleDelete(record),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal
@@ -244,7 +356,7 @@ export const StandardDailyTab: React.FC = () => {
               options={teams.map((t) => ({
                 label: `${t.name} (${t.code})`,
                 value: t.id,
-                disabled: !editing && usedTeamIds.has(Number(t.id)),
+                disabled: !editing && usedTeamIds.has(String(t.id)),
               }))}
             />
           </Form.Item>

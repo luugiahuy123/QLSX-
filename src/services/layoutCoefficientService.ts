@@ -1,4 +1,4 @@
-import productionApiClient from "./api/productionApiClient";
+import qlsxApiClient from "./api/qlsxApiClient";
 import type { LayoutCoefficient } from "@/types/models";
 
 function extractArray<T>(data: unknown): T[] {
@@ -13,6 +13,25 @@ function extractArray<T>(data: unknown): T[] {
   return [];
 }
 
+export interface LayoutCoefficientRequest {
+  item_code: string;
+  L: number | null;
+  W: number | null;
+  H: number | null;
+  coefficient: number | null;
+}
+
+export interface CalcCoefficientResponse {
+  updated: number;
+  message?: string;
+}
+
+export interface RecalculateLayoutResponse {
+  updated: number;
+  denominator_used?: number | null;
+  message?: string;
+}
+
 export interface GenerateFromSPreviewItem {
   item_code: string;
   old_coefficient?: number | string | null;
@@ -21,6 +40,9 @@ export interface GenerateFromSPreviewItem {
 }
 
 export interface GenerateFromSPreviewResponse {
+  created_count?: number;
+  updated_count?: number;
+  errors_count?: number;
   to_create: GenerateFromSPreviewItem[];
   to_update: GenerateFromSPreviewItem[];
   errors: string[];
@@ -30,68 +52,86 @@ export interface GenerateFromSApplyResponse {
   created_count: number;
   updated_count: number;
   errors_count: number;
+  applied?: number;
+  errors?: string[];
+}
+
+function buildPayload(
+  payload: LayoutCoefficientRequest,
+): LayoutCoefficientRequest {
+  return {
+    item_code: String(payload.item_code ?? "").trim(),
+    L: payload.L ?? null,
+    W: payload.W ?? null,
+    H: payload.H ?? null,
+    coefficient: payload.coefficient ?? null,
+  };
 }
 
 export const layoutCoefficientService = {
   list(params: Record<string, unknown> = {}) {
-    return productionApiClient.get<
+    return qlsxApiClient.get<
       LayoutCoefficient[] | { data: LayoutCoefficient[] }
     >("/layout-coefficients", { params });
   },
+
   async listAll(
     params: Record<string, unknown> = {},
   ): Promise<LayoutCoefficient[]> {
     const { data } = await this.list(params);
     return extractArray<LayoutCoefficient>(data);
   },
-  create(payload: Record<string, unknown>) {
-    return productionApiClient.post<LayoutCoefficient>(
-      "/layout-coefficients",
-      payload,
-    );
-  },
-  update(id: number | string, payload: Record<string, unknown>) {
-    return productionApiClient.put<LayoutCoefficient>(
+
+  async getById(id: string): Promise<LayoutCoefficient> {
+    const { data } = await qlsxApiClient.get<LayoutCoefficient>(
       `/layout-coefficients/${id}`,
-      payload,
-    );
-  },
-  remove(id: number | string) {
-    return productionApiClient.delete(`/layout-coefficients/${id}`);
-  },
-  async calcCoefficient() {
-    const { data } = await productionApiClient.post<{
-      updated?: number;
-      message?: string;
-    }>("/layout-coefficients/calc-coefficient");
-    return data;
-  },
-  async recalculate(payload: Record<string, unknown> = {}) {
-    const { data } = await productionApiClient.post<{
-      updated?: number;
-      standard_area?: number;
-      message?: string;
-    }>("/layout-coefficients/recalculate", payload);
-    return data;
-  },
-  async generateFromSAll() {
-    const { data } = await productionApiClient.post(
-      "/layout-coefficients/generate-from-s-db",
     );
     return data;
   },
-  async generateFromSPreview() {
-    const { data } =
-      await productionApiClient.post<GenerateFromSPreviewResponse>(
-        "/layout-coefficients/generate-from-s-db/preview",
-      );
+
+  create(payload: LayoutCoefficientRequest) {
+    return qlsxApiClient.post<LayoutCoefficient>(
+      "/layout-coefficients",
+      buildPayload(payload),
+    );
+  },
+
+  update(id: string, payload: LayoutCoefficientRequest) {
+    return qlsxApiClient.put<LayoutCoefficient>(
+      `/layout-coefficients/${id}`,
+      buildPayload(payload),
+    );
+  },
+
+  remove(id: string) {
+    return qlsxApiClient.delete(`/layout-coefficients/${id}`);
+  },
+
+  async calcCoefficient(): Promise<CalcCoefficientResponse> {
+    const { data } = await qlsxApiClient.post<CalcCoefficientResponse>(
+      "/layout-coefficients/calc-coefficient",
+    );
     return data;
   },
-  async generateFromSApply() {
-    const { data } =
-      await productionApiClient.post<GenerateFromSApplyResponse>(
-        "/layout-coefficients/generate-from-s-db/apply",
-      );
+
+  async recalculate(): Promise<RecalculateLayoutResponse> {
+    const { data } = await qlsxApiClient.post<RecalculateLayoutResponse>(
+      "/layout-coefficients/recalculate",
+    );
+    return data;
+  },
+
+  async generateFromSPreview(): Promise<GenerateFromSPreviewResponse> {
+    const { data } = await qlsxApiClient.post<GenerateFromSPreviewResponse>(
+      "/layout-coefficients/generate-from-s-db/preview",
+    );
+    return data;
+  },
+
+  async generateFromSApply(): Promise<GenerateFromSApplyResponse> {
+    const { data } = await qlsxApiClient.post<GenerateFromSApplyResponse>(
+      "/layout-coefficients/generate-from-s-db/apply",
+    );
     return data;
   },
 };

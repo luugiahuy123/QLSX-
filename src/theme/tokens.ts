@@ -9,7 +9,7 @@ export const tokens = {
     bgPage: "#f4f8fa",
     bgSurface: "#ffffff",
     bgSubtle: "#f8fbfc",
-    bgSidebar: "#0f1c24",
+    bgSidebar: "#0b4d63",
     bgSidebarHover: "rgba(255, 255, 255, 0.08)",
 
     border: "#dfe9ed",

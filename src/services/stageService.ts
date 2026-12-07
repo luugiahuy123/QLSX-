@@ -1,4 +1,4 @@
-import productionApiClient from "./api/productionApiClient";
+import qlsxApiClient from "./api/qlsxApiClient";
 import type { Stage } from "@/types/models";
 
 function extractArray<T>(data: unknown): T[] {
@@ -15,7 +15,7 @@ function extractArray<T>(data: unknown): T[] {
 
 export const stageService = {
   list(params: Record<string, unknown> = {}) {
-    return productionApiClient.get<Stage[] | { data: Stage[] }>("/stages", {
+    return qlsxApiClient.get<Stage[] | { data: Stage[] }>("/stages", {
       params,
     });
   },
@@ -23,17 +23,23 @@ export const stageService = {
     const { data } = await this.list(params);
     return extractArray<Stage>(data);
   },
-  create(payload: { name: string; code: string; abbr?: string }) {
-    return productionApiClient.post<Stage>("/stages", payload);
+  getById(id: string) {
+    return qlsxApiClient.get<Stage>(`/stages/${id}`);
   },
-  update(
-    id: number | string,
-    payload: { name: string; code: string; abbr?: string },
-  ) {
-    return productionApiClient.put<Stage>(`/stages/${id}`, payload);
+  create(payload: { name: string; code: string }) {
+    return qlsxApiClient.post<Stage>("/stages", {
+      code: payload.code.trim(),
+      name: payload.name.trim(),
+    });
   },
-  remove(id: number | string) {
-    return productionApiClient.delete(`/stages/${id}`);
+  update(id: string, payload: { name?: string; code?: string }) {
+    return qlsxApiClient.put<Stage>(`/stages/${id}`, {
+      ...(payload.code !== undefined ? { code: payload.code.trim() } : {}),
+      ...(payload.name !== undefined ? { name: payload.name.trim() } : {}),
+    });
+  },
+  remove(id: string) {
+    return qlsxApiClient.delete(`/stages/${id}`);
   },
   toOptions(rows: Stage[] = []) {
     return rows.map((r) => ({ label: r.name, value: r.id }));

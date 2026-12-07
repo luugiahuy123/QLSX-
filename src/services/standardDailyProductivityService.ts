@@ -1,31 +1,44 @@
-import productionApiClient from "./api/productionApiClient";
+import qlsxApiClient from "./api/qlsxApiClient";
 import type { StandardDailyProductivity } from "@/types/models";
 
 export const standardDailyProductivityService = {
   async listAll(
     params: Record<string, unknown> = {},
   ): Promise<StandardDailyProductivity[]> {
-    const { data } = await productionApiClient.get<StandardDailyProductivity[]>(
+    const { data } = await qlsxApiClient.get<StandardDailyProductivity[]>(
       "/standard-daily-productivities",
       { params },
     );
     return Array.isArray(data) ? data : [];
   },
-  async getByTeam(teamId: number | string) {
-    const { data } = await productionApiClient.get<StandardDailyProductivity>(
+
+  async getByTeam(teamId: string): Promise<StandardDailyProductivity> {
+    const { data } = await qlsxApiClient.get<StandardDailyProductivity>(
       `/standard-daily-productivities/${teamId}`,
     );
     return data;
   },
-  async upsert(payload: { team_id: number; std_qty: number | null }) {
-    const { data } = await productionApiClient.post<StandardDailyProductivity>(
+
+  async upsert(payload: {
+    team_id: string;
+    std_qty?: number | null;
+  }): Promise<StandardDailyProductivity> {
+    const body = {
+      team_id: String(payload.team_id).trim(),
+      std_qty:
+        payload.std_qty === null || payload.std_qty === undefined
+          ? null
+          : Number(payload.std_qty),
+    };
+    const { data } = await qlsxApiClient.post<StandardDailyProductivity>(
       "/standard-daily-productivities",
-      payload,
+      body,
     );
     return data;
   },
-  async deleteByTeam(teamId: number | string) {
-    const { data } = await productionApiClient.delete(
+
+  async deleteByTeam(teamId: string): Promise<{ message?: string }> {
+    const { data } = await qlsxApiClient.delete<{ message?: string }>(
       `/standard-daily-productivities/${teamId}`,
     );
     return data;

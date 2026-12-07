@@ -1,438 +1,1042 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
-  Form,
-  Input,
+  Checkbox,
+  Col,
+  Empty,
   Modal,
-  Popconfirm,
+  Row,
+  Select,
   Space,
+  Spin,
   Table,
   Tag,
-  Tooltip,
-  notification,
+  Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
-  DeleteOutlined,
-  EditOutlined,
-  PlusOutlined,
   ReloadOutlined,
-  SafetyOutlined,
-  SearchOutlined,
+  SaveOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
-import { moduleService } from "@/services/moduleService";
-import { permissionService } from "@/services/permissionService";
-import type { RolePermissionRecord, UserModule } from "@/types/models";
+import { useSearchParams } from "react-router-dom";
+import { rbacService } from "@/services/rbacService";
+import type {
+  RbacActionDto,
+  RbacModuleDto,
+  RbacPermissionDto,
+  RbacRoleDto,
+  RbacRolePermissionDto,
+} from "@/types/rbac";
 import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
-import { PermissionAssignModal } from "../components/PermissionAssignModal";
+import { showToast } from "@/utils/toast";
 
-interface GroupedRolePermRow {
-  key: string;
-  role_id: number;
-  role_name: string;
-  module_id: number;
-  module_name: string;
-  action_names: string[];
-  permission_ids: number[];
-}
+const { Text } = Typography;
 
-function shapeRolePermissions(
-  data: RolePermissionRecord[],
-): GroupedRolePermRow[] {
-  const map = new Map<string, GroupedRolePermRow>();
-  for (const item of data) {
-    const modId = item.permission?.module_id;
-    if (!modId) continue;
-    const key = `${item.role_id}-${modId}`;
-    if (!map.has(key)) {
-      map.set(key, {
-        key,
-        role_id: item.role_id,
-        role_name: item.role?.name || `Role #${item.role_id}`,
-        module_id: modId,
-        module_name: item.permission?.module?.name || `Module #${modId}`,
-        action_names: [],
-        permission_ids: [],
-      });
-    }
-    const group = map.get(key)!;
-    const actionLabel =
-      item.permission?.action?.name ||
-      item.permission?.action?.code ||
-      `#${item.permission_id}`;
-    if (!group.action_names.includes(actionLabel)) {
-      group.action_names.push(actionLabel);
-    }
-    if (!group.permission_ids.includes(item.permission_id)) {
-      group.permission_ids.push(item.permission_id);
-    }
-  }
-  return Array.from(map.values());
+const ALL_OPTION_VALUE = "__ALL__";
+
+const CRUD_ACTIONS = ["view", "create", "update", "delete"];
+const DATA_ENTRY_ACTIONS = ["create", "update", "delete"];
+
+const QUICK_GRANT_PRESETS: Array<{
+  roleCode: string;
+  moduleCode: string;
+  actions: string[] | "ALL";
+}> = [
+  { roleCode: "M-MALOI", moduleCode: "error-codes", actions: CRUD_ACTIONS },
+  { roleCode: "M-XUONG", moduleCode: "workshops", actions: CRUD_ACTIONS },
+  { roleCode: "M-TO", moduleCode: "teams", actions: CRUD_ACTIONS },
+  { roleCode: "M-CONGDOAN", moduleCode: "stages", actions: CRUD_ACTIONS },
+  { roleCode: "M-HESOCHUAN", moduleCode: "standard-coefficients", actions: CRUD_ACTIONS },
+  { roleCode: "M-HESOLAYOUT", moduleCode: "layout-coefficients", actions: CRUD_ACTIONS },
+  { roleCode: "M-NSTN", moduleCode: "standard-daily-productivities", actions: CRUD_ACTIONS },
+  { roleCode: "M-NSCTLAYOUT", moduleCode: "layout-standard-productivities", actions: CRUD_ACTIONS },
+  { roleCode: "M-DIENTICHCHUAN", moduleCode: "standard-product-areas", actions: CRUD_ACTIONS },
+  { roleCode: "M-DLNS", moduleCode: "DU_LIEU_NANG_SUAT", actions: DATA_ENTRY_ACTIONS },
+  { roleCode: "M-ERROR", moduleCode: "DU_LIEU_LOI", actions: DATA_ENTRY_ACTIONS },
+  { roleCode: "M-BCNS", moduleCode: "BAO_CAO_NANG_SUAT", actions: "ALL" },
+  { roleCode: "M-TKL", moduleCode: "THONG_KE_LOI", actions: "ALL" },
+];
+
+interface SummaryRow {
+  rowKey: string;
+  roleId: string;
+  roleName: string;
+  roleCode: string;
+  moduleId: string;
+  moduleName: string;
+  moduleCode: string;
+  perms: string[];
 }
 
 export const AccessControlPage: React.FC = () => {
-  const [modulesLoading, setModulesLoading] = useState(false);
-  const [modules, setModules] = useState<UserModule[]>([]);
-  const [moduleKeyword, setModuleKeyword] = useState("");
-  const [modulePage, setModulePage] = useState(1);
-  const [modulePageSize, setModulePageSize] = useState(10);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialRoleParam = searchParams.get("roleId");
+  const initialRoleId = initialRoleParam?.trim()
+    ? initialRoleParam.trim()
+    : ALL_OPTION_VALUE;
 
-  const [modModalOpen, setModModalOpen] = useState(false);
-  const [editingMod, setEditingMod] = useState<UserModule | null>(null);
-  const [modSubmitting, setModSubmitting] = useState(false);
-  const [modForm] = Form.useForm<{
-    name: string;
-    code: string;
-    description?: string;
-  }>();
+  const [initLoading, setInitLoading] = useState(false);
+  const [roleLoading, setRoleLoading] = useState(false);
+  const [modPermsLoading, setModPermsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [quickGranting, setQuickGranting] = useState(false);
 
-  const [rpLoading, setRpLoading] = useState(false);
-  const [rpRows, setRpRows] = useState<GroupedRolePermRow[]>([]);
-  const [permOpen, setPermOpen] = useState(false);
-  const [permInitRole, setPermInitRole] = useState<number | null>(null);
-  const [permInitMod, setPermInitMod] = useState<number | null>(null);
+  const [roles, setRoles] = useState<RbacRoleDto[]>([]);
+  const [modules, setModules] = useState<RbacModuleDto[]>([]);
+  const [allActions, setAllActions] = useState<RbacActionDto[]>([]);
+  const [allPermissions, setAllPermissions] = useState<RbacPermissionDto[]>([]);
 
-  const loadModules = useCallback(async () => {
-    setModulesLoading(true);
+  const [selectedRoleId, setSelectedRoleId] = useState<string | undefined>(
+    initialRoleId,
+  );
+  const [selectedModuleId, setSelectedModuleId] = useState<string | undefined>();
+
+  const [rolePermissions, setRolePermissions] = useState<RbacRolePermissionDto[]>(
+    [],
+  );
+  const [roleModules, setRoleModules] = useState<RbacModuleDto[]>([]);
+  const [modulePermissions, setModulePermissions] = useState<
+    RbacPermissionDto[]
+  >([]);
+
+  const [checkedPermissionIds, setCheckedPermissionIds] = useState<string[]>(
+    [],
+  );
+  const [checkedActionCodes, setCheckedActionCodes] = useState<string[]>([]);
+  const [summaryPage, setSummaryPage] = useState(1);
+
+  const isAllRoles = selectedRoleId === ALL_OPTION_VALUE;
+  const isAllModules = selectedModuleId === ALL_OPTION_VALUE;
+
+  const loadBaseData = useCallback(async () => {
+    setInitLoading(true);
     try {
-      const { data } = await moduleService.list();
-      setModules(Array.isArray(data) ? data : []);
+      const [roleList, moduleList, actionList, permList] = await Promise.all([
+        rbacService.getRoles(),
+        rbacService.getModules(),
+        rbacService.getActions(),
+        rbacService.getPermissions(),
+      ]);
+      setRoles(roleList);
+      setModules(moduleList);
+      setAllActions(actionList);
+      setAllPermissions(permList);
     } catch (err) {
-      notification.error({
-        message: "Không thể tải danh sách module",
+      showToast.error({
+        message: "Không thể tải danh sách Role và Module",
         description: extractAxiosErrorMessage(err),
       });
     } finally {
-      setModulesLoading(false);
+      setInitLoading(false);
     }
   }, []);
 
-  const loadRolePerms = useCallback(async () => {
-    setRpLoading(true);
+  const loadRoleData = useCallback(
+    async (roleId: string, currentRoles: RbacRoleDto[]) => {
+      setRoleLoading(true);
+      try {
+        if (roleId === ALL_OPTION_VALUE) {
+          if (currentRoles.length === 0) {
+            setRolePermissions([]);
+            setRoleModules([]);
+            return;
+          }
+          const results = await Promise.all(
+            currentRoles.map(async (r) => {
+              try {
+                const perms = await rbacService.getRolePermissions(r.id);
+                return perms.map((p) => ({ ...p, roleId: p.roleId ?? r.id }));
+              } catch {
+                return [] as RbacRolePermissionDto[];
+              }
+            }),
+          );
+          setRolePermissions(results.flat());
+          setRoleModules([]);
+        } else {
+          const [rpList, rmList] = await Promise.all([
+            rbacService.getRolePermissions(roleId),
+            rbacService.getRoleModules(roleId),
+          ]);
+          setRolePermissions(rpList);
+          setRoleModules(rmList);
+        }
+      } catch (err) {
+        showToast.error({
+          message: "Không thể tải quyền hiện tại của Role",
+          description: extractAxiosErrorMessage(err),
+        });
+      } finally {
+        setRoleLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadModulePermissions = useCallback(async (moduleId: string) => {
+    setModPermsLoading(true);
     try {
-      const { data } = await permissionService.rolePermissions();
-      setRpRows(shapeRolePermissions(Array.isArray(data) ? data : []));
+      const perms = await rbacService.getPermissions(moduleId);
+      setModulePermissions(perms);
     } catch (err) {
-      notification.error({
-        message: "Không thể tải bảng phân quyền",
+      showToast.error({
+        message: "Không thể tải danh sách Permission của Module",
         description: extractAxiosErrorMessage(err),
       });
     } finally {
-      setRpLoading(false);
+      setModPermsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadModules();
-    loadRolePerms();
-  }, [loadModules, loadRolePerms]);
+    void loadBaseData();
+  }, [loadBaseData]);
 
-  const filteredModules = useMemo(() => {
-    const q = moduleKeyword.trim().toLowerCase();
-    if (!q) return modules;
-    return modules.filter(
-      (m) =>
-        m.name?.toLowerCase().includes(q) || m.code?.toLowerCase().includes(q),
-    );
-  }, [modules, moduleKeyword]);
+  useEffect(() => {
+    if (selectedRoleId !== undefined) {
+      void loadRoleData(selectedRoleId, roles);
+    } else {
+      setRolePermissions([]);
+      setRoleModules([]);
+    }
+  }, [selectedRoleId, roles, loadRoleData]);
 
-  const openCreateMod = () => {
-    setEditingMod(null);
-    modForm.setFieldsValue({ name: "", code: "", description: "" });
-    setModModalOpen(true);
+  useEffect(() => {
+    if (selectedModuleId && selectedModuleId !== ALL_OPTION_VALUE) {
+      void loadModulePermissions(selectedModuleId);
+    } else {
+      setModulePermissions([]);
+    }
+  }, [selectedModuleId, loadModulePermissions]);
+
+  // Đồng bộ các permissionIds đã cấp khi chọn 1 Role + 1 Module cụ thể
+  useEffect(() => {
+    if (
+      selectedRoleId === undefined ||
+      selectedRoleId === ALL_OPTION_VALUE ||
+      selectedModuleId === undefined ||
+      selectedModuleId === ALL_OPTION_VALUE
+    ) {
+      setCheckedPermissionIds([]);
+      return;
+    }
+    const modulePermIdSet = new Set(modulePermissions.map((p) => p.id));
+    const currentChecked = rolePermissions
+      .filter((rp) => {
+        const rpModId = rp.moduleId ?? rp.permission?.moduleId;
+        if (rpModId != null) {
+          return String(rpModId) === selectedModuleId;
+        }
+        return modulePermIdSet.has(rp.permissionId);
+      })
+      .map((rp) => rp.permissionId);
+    setCheckedPermissionIds(Array.from(new Set(currentChecked)));
+  }, [selectedRoleId, selectedModuleId, rolePermissions, modulePermissions]);
+
+  const actionCodeById = useMemo(
+    () => new Map(allActions.map((a) => [a.id, a.code.trim().toLowerCase()])),
+    [allActions],
+  );
+
+  const permsByModuleId = useMemo(() => {
+    const map = new Map<string, RbacPermissionDto[]>();
+    for (const p of allPermissions) {
+      const list = map.get(p.moduleId) || [];
+      list.push(p);
+      map.set(p.moduleId, list);
+    }
+    return map;
+  }, [allPermissions]);
+
+  const handleRoleChange = (nextId?: string) => {
+    setSelectedRoleId(nextId);
+    setCheckedActionCodes([]);
+    if (nextId !== undefined) {
+      setSearchParams({ roleId: String(nextId) });
+    } else {
+      setSearchParams({});
+      setSelectedModuleId(undefined);
+    }
   };
 
-  const openEditMod = (m: UserModule) => {
-    setEditingMod(m);
-    modForm.setFieldsValue({
-      name: m.name,
-      code: m.code,
-      description: m.description || "",
-    });
-    setModModalOpen(true);
-  };
-
-  const submitMod = async () => {
+  const executeBatchSave = async (
+    targetRoles: RbacRoleDto[],
+    targetModules: RbacModuleDto[],
+    useActionCodes: boolean,
+  ) => {
+    setSaving(true);
+    let okCount = 0;
+    const errs: string[] = [];
+    const total = targetRoles.length * targetModules.length;
     try {
-      const values = await modForm.validateFields();
-      const payload = {
-        name: values.name.trim(),
-        code: values.code.trim().toUpperCase(),
-        description: values.description?.trim() || "",
-      };
-      setModSubmitting(true);
-      if (editingMod) {
-        await moduleService.update(editingMod.id, payload);
-        notification.success({ message: "Cập nhật module thành công" });
-      } else {
-        await moduleService.create(payload);
-        notification.success({ message: "Thêm module thành công" });
+      const selectedCodeSet = new Set(
+        checkedActionCodes.map((c) => c.trim().toLowerCase()),
+      );
+
+      for (const role of targetRoles) {
+        for (const mod of targetModules) {
+          let permissionIds: string[];
+          if (useActionCodes) {
+            const modPerms = permsByModuleId.get(mod.id) || [];
+            permissionIds = modPerms
+              .filter((p) => {
+                const actCode = (
+                  p.actionCode ||
+                  p.action?.code ||
+                  actionCodeById.get(p.actionId) ||
+                  ""
+                )
+                  .trim()
+                  .toLowerCase();
+                return selectedCodeSet.has(actCode);
+              })
+              .map((p) => p.id);
+          } else {
+            permissionIds = checkedPermissionIds;
+          }
+
+          try {
+            await rbacService.updateRoleModulePermissions(
+              role.id,
+              mod.id,
+              permissionIds,
+            );
+            okCount += 1;
+          } catch (err) {
+            errs.push(
+              `${role.code}→${mod.code}: ${extractAxiosErrorMessage(err)}`,
+            );
+          }
+        }
       }
-      setModModalOpen(false);
-      await Promise.all([loadModules(), loadRolePerms()]);
-    } catch (err: unknown) {
-      if (typeof err === "object" && err !== null && "errorFields" in err) {
+
+      if (selectedRoleId !== undefined) {
+        await loadRoleData(selectedRoleId, roles);
+      }
+
+      if (errs.length === 0) {
+        showToast.success({
+          message:
+            total === 1
+              ? "Cập nhật quyền của Role trên Module thành công"
+              : `Đã cập nhật thành công ${okCount}/${total} cặp Role–Module`,
+        });
+      } else {
+        showToast.warning({
+          message: `Hoàn tất ${okCount}/${total} cặp Role–Module`,
+          description: errs.slice(0, 3).join(" | "),
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePermissions = () => {
+    if (selectedRoleId === undefined || selectedModuleId === undefined) return;
+
+    const targetRoles = isAllRoles
+      ? roles
+      : roles.filter((r) => r.id === selectedRoleId);
+    const targetModules = isAllModules
+      ? modules
+      : modules.filter((m) => m.id === selectedModuleId);
+
+    if (targetRoles.length === 0 || targetModules.length === 0) {
+      showToast.warning({
+        message: "Không có Role hoặc Module phù hợp để lưu",
+      });
+      return;
+    }
+
+    if (!isAllRoles && !isAllModules) {
+      void executeBatchSave(targetRoles, targetModules, false);
+      return;
+    }
+
+    const total = targetRoles.length * targetModules.length;
+    const scopeLabel =
+      isAllRoles && isAllModules
+        ? `Tất cả ${targetRoles.length} Role × Tất cả ${targetModules.length} Module (${total} cặp)`
+        : isAllRoles
+          ? `Tất cả ${targetRoles.length} Role trên Module "${targetModules[0].name}"`
+          : `Role "${targetRoles[0].name}" trên Tất cả ${targetModules.length} Module`;
+
+    Modal.confirm({
+      title: "Xác nhận áp dụng phân quyền hàng loạt",
+      content: (
+        <div>
+          <p style={{ marginBottom: 6 }}>
+            Bạn chuẩn bị thay thế quyền cho phạm vi:{" "}
+            <strong>{scopeLabel}</strong>.
+          </p>
+          <Text type="secondary" style={{ fontSize: 12.5 }}>
+            Các quyền trên mỗi cặp Role–Module trong phạm vi sẽ được cập nhật
+            theo lựa chọn hiện tại.
+          </Text>
+        </div>
+      ),
+      okText: "Xác nhận lưu",
+      cancelText: "Huỷ",
+      onOk: () => executeBatchSave(targetRoles, targetModules, isAllModules),
+    });
+  };
+
+  const handleQuickGrantDefaults = async () => {
+    setQuickGranting(true);
+    try {
+      const [latestRoles, latestModules, allPerms, latestActions] =
+        await Promise.all([
+          rbacService.getRoles(),
+          rbacService.getModules(),
+          rbacService.getPermissions(),
+          rbacService.getActions(),
+        ]);
+
+      const roleByCode = new Map(
+        latestRoles.map((r) => [r.code.trim().toUpperCase(), r]),
+      );
+      const moduleByCode = new Map(
+        latestModules.map((m) => [m.code.trim().toUpperCase(), m]),
+      );
+      const actCodeById = new Map(
+        latestActions.map((a) => [a.id, a.code.trim().toLowerCase()]),
+      );
+
+      const permsMap = new Map<string, RbacPermissionDto[]>();
+      for (const p of allPerms) {
+        const list = permsMap.get(p.moduleId) || [];
+        list.push(p);
+        permsMap.set(p.moduleId, list);
+      }
+
+      const matchedPlans: Array<{
+        role: RbacRoleDto;
+        module: RbacModuleDto;
+        permissionIds: string[];
+        label: string;
+      }> = [];
+      const missingNotes: string[] = [];
+
+      for (const preset of QUICK_GRANT_PRESETS) {
+        const role = roleByCode.get(preset.roleCode.toUpperCase());
+        const mod = moduleByCode.get(preset.moduleCode.toUpperCase());
+        if (!role || !mod) {
+          missingNotes.push(
+            `${preset.roleCode}${!role ? " (thiếu Role)" : ""} ↔ ${preset.moduleCode}${!mod ? " (thiếu Module)" : ""}`,
+          );
+          continue;
+        }
+
+        const modPerms = permsMap.get(mod.id) || [];
+        const permissionIds =
+          preset.actions === "ALL"
+            ? modPerms.map((p) => p.id)
+            : modPerms
+                .filter((p) => {
+                  const actCode = (
+                    p.actionCode ||
+                    p.action?.code ||
+                    actCodeById.get(p.actionId) ||
+                    ""
+                  )
+                    .trim()
+                    .toLowerCase();
+                  return preset.actions.includes(actCode);
+                })
+                .map((p) => p.id);
+
+        if (permissionIds.length === 0) {
+          missingNotes.push(
+            `${preset.roleCode} ↔ ${preset.moduleCode} (chưa có Permission phù hợp)`,
+          );
+          continue;
+        }
+
+        matchedPlans.push({
+          role,
+          module: mod,
+          permissionIds,
+          label: `${role.code} → ${mod.code} (${permissionIds.length} quyền)`,
+        });
+      }
+
+      if (matchedPlans.length === 0) {
+        showToast.warning({
+          message: "Không có cặp Role–Module nào khớp",
+          description:
+            "Vui lòng tạo đủ 13 Module và 13 Role trước khi phân quyền nhanh.",
+        });
         return;
       }
-      notification.error({
-        message: "Lưu module thất bại",
+
+      Modal.confirm({
+        title: `Phân quyền nhanh mặc định (${matchedPlans.length}/${QUICK_GRANT_PRESETS.length} cặp)`,
+        width: 640,
+        okText: "Thực hiện phân quyền",
+        cancelText: "Huỷ",
+        content: (
+          <div>
+            <p style={{ marginBottom: 8 }}>
+              Sẽ áp dụng quyền cho <strong>{matchedPlans.length}</strong> cặp
+              Role ↔ Module:
+            </p>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                maxHeight: 220,
+                overflowY: "auto",
+              }}
+            >
+              {matchedPlans.map((p) => (
+                <Tag color="blue" key={p.label} style={{ margin: 0 }}>
+                  {p.label}
+                </Tag>
+              ))}
+            </div>
+            {missingNotes.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginTop: 12 }}
+                message={`Bỏ qua ${missingNotes.length} mục chưa đủ dữ liệu`}
+                description={missingNotes.join(" · ")}
+              />
+            )}
+          </div>
+        ),
+        onOk: async () => {
+          setQuickGranting(true);
+          let okCount = 0;
+          const errs: string[] = [];
+          try {
+            for (const plan of matchedPlans) {
+              try {
+                await rbacService.updateRoleModulePermissions(
+                  plan.role.id,
+                  plan.module.id,
+                  plan.permissionIds,
+                );
+                okCount += 1;
+              } catch (err) {
+                errs.push(
+                  `${plan.role.code}: ${extractAxiosErrorMessage(err)}`,
+                );
+              }
+            }
+
+            if (selectedRoleId !== undefined) {
+              await loadRoleData(selectedRoleId, latestRoles);
+            }
+
+            if (errs.length === 0) {
+              showToast.success({
+                message: `Phân quyền nhanh thành công ${okCount}/${matchedPlans.length} cặp Role–Module`,
+              });
+            } else {
+              showToast.warning({
+                message: `Hoàn tất ${okCount}/${matchedPlans.length} cặp`,
+                description: errs.slice(0, 3).join(" | "),
+              });
+            }
+          } finally {
+            setQuickGranting(false);
+          }
+        },
+      });
+    } catch (err) {
+      showToast.error({
+        message: "Không thể chuẩn bị dữ liệu phân quyền nhanh",
         description: extractAxiosErrorMessage(err),
       });
     } finally {
-      setModSubmitting(false);
+      setQuickGranting(false);
     }
   };
 
-  const deleteMod = async (id: number) => {
-    try {
-      await moduleService.remove(id);
-      notification.success({ message: "Đã xoá module" });
-      await Promise.all([loadModules(), loadRolePerms()]);
-    } catch (err) {
-      notification.error({
-        message: "Xoá module thất bại",
-        description: extractAxiosErrorMessage(err),
-      });
+  const summaryRows = useMemo<SummaryRow[]>(() => {
+    const roleMap = new Map(roles.map((r) => [r.id, r]));
+    const moduleMap = new Map(modules.map((m) => [m.id, m]));
+    const permMap = new Map<string, RbacPermissionDto>();
+    for (const p of allPermissions) {
+      permMap.set(p.id, p);
     }
-  };
-
-  const clearRoleModulePerms = async (rec: GroupedRolePermRow) => {
-    try {
-      await permissionService.updateRolePermission(
-        rec.role_id,
-        rec.module_id,
-        [],
-      );
-      notification.success({ message: "Đã xoá quyền của vai trò trên module" });
-      await loadRolePerms();
-    } catch (err) {
-      notification.error({
-        message: "Xoá quyền thất bại",
-        description: extractAxiosErrorMessage(err),
-      });
+    for (const p of modulePermissions) {
+      permMap.set(p.id, p);
     }
-  };
+    const actionMap = new Map<string, RbacActionDto>(
+      allActions.map((a) => [a.id, a]),
+    );
+    const actionByCodeMap = new Map<string, RbacActionDto>(
+      allActions.map((a) => [a.code.trim().toLowerCase(), a]),
+    );
+    const map = new Map<string, SummaryRow>();
 
-  const moduleColumns: ColumnsType<UserModule> = [
-    { title: "Tên module", dataIndex: "name" },
-    { title: "Mã (code)", dataIndex: "code", width: 220, align: "center" },
+    if (!isAllRoles && selectedRoleId !== undefined) {
+      const roleObj = roleMap.get(selectedRoleId);
+      for (const m of roleModules) {
+        if (
+          selectedModuleId &&
+          selectedModuleId !== ALL_OPTION_VALUE &&
+          m.id !== selectedModuleId
+        ) {
+          continue;
+        }
+        const key = `${selectedRoleId}-${m.id}`;
+        map.set(key, {
+          rowKey: key,
+          roleId: selectedRoleId,
+          roleName: roleObj?.name || `Role #${selectedRoleId}`,
+          roleCode: roleObj?.code || "",
+          moduleId: m.id,
+          moduleName: m.name,
+          moduleCode: m.code,
+          perms: [],
+        });
+      }
+    }
+
+    for (const rp of rolePermissions) {
+      const permObj = rp.permission ?? permMap.get(rp.permissionId);
+      const rId = rp.roleId ?? (isAllRoles ? "" : selectedRoleId) ?? "";
+      const mId =
+        rp.moduleId ?? rp.permission?.moduleId ?? permObj?.moduleId ?? "";
+      if (!rId || !mId) continue;
+      if (
+        selectedModuleId &&
+        selectedModuleId !== ALL_OPTION_VALUE &&
+        mId !== selectedModuleId
+      ) {
+        continue;
+      }
+
+      const key = `${rId}-${mId}`;
+      if (!map.has(key)) {
+        const rObj = roleMap.get(rId);
+        const mObj = moduleMap.get(mId);
+        map.set(key, {
+          rowKey: key,
+          roleId: rId,
+          roleName: rObj?.name || `Role #${rId}`,
+          roleCode: rObj?.code || "",
+          moduleId: mId,
+          moduleName: rp.moduleName || mObj?.name || `Module #${mId}`,
+          moduleCode: rp.moduleCode || mObj?.code || "",
+          perms: [],
+        });
+      }
+      const entry = map.get(key)!;
+      const actionId =
+        rp.actionId ?? permObj?.actionId ?? permObj?.action?.id ?? "";
+      const actionObj = actionId ? actionMap.get(actionId) : undefined;
+      const actionCode =
+        rp.actionCode ||
+        permObj?.actionCode ||
+        permObj?.action?.code ||
+        actionObj?.code ||
+        "";
+      const actionByCode = actionCode
+        ? actionByCodeMap.get(actionCode.trim().toLowerCase())
+        : undefined;
+      const label =
+        rp.actionName ||
+        permObj?.actionName ||
+        permObj?.action?.name ||
+        actionObj?.name ||
+        actionByCode?.name ||
+        permObj?.name ||
+        actionCode ||
+        rp.permissionCode ||
+        permObj?.permissionCode ||
+        permObj?.code ||
+        `#${rp.permissionId}`;
+      if (!entry.perms.includes(label)) {
+        entry.perms.push(label);
+      }
+    }
+    return Array.from(map.values());
+  }, [
+    isAllRoles,
+    selectedRoleId,
+    selectedModuleId,
+    roles,
+    modules,
+    roleModules,
+    rolePermissions,
+    allPermissions,
+    allActions,
+    modulePermissions,
+  ]);
+
+  const summaryColumns: ColumnsType<SummaryRow> = [
+    {
+      title: "STT",
+      key: "stt",
+      width: 64,
+      align: "center",
+      render: (_, __, idx) => (summaryPage - 1) * 20 + idx + 1,
+    },
+    ...(isAllRoles
+      ? [
+          {
+            title: "Role",
+            key: "role",
+            width: 210,
+            align: "left" as const,
+            render: (_: unknown, r: SummaryRow) => (
+              <div style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+                <div style={{ fontWeight: 600 }}>{r.roleName}</div>
+                {r.roleCode && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {r.roleCode}
+                  </Text>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
+    {
+      title: "Module đã cấp",
+      key: "module",
+      width: 240,
+      align: "left",
+      render: (_, r) => (
+        <div style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          <div style={{ fontWeight: 600 }}>{r.moduleName}</div>
+          {r.moduleCode && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {r.moduleCode}
+            </Text>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "Quyền hiệu lực",
+      dataIndex: "perms",
+      align: "left",
+      render: (perms: string[]) =>
+        perms.length > 0 ? (
+          <Space wrap size={[4, 4]}>
+            {perms.map((p) => (
+              <Tag color="blue" key={p} style={{ margin: 0 }}>
+                {p}
+              </Tag>
+            ))}
+          </Space>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
+    },
     {
       title: "Thao tác",
-      key: "action",
-      width: 110,
+      key: "ops",
+      width: 120,
       align: "center",
-      render: (_, m) => (
-        <TableActionButtons
-          confirmTitle="Xoá module này?"
-          onEdit={() => openEditMod(m)}
-          onDelete={() => deleteMod(m.id)}
-        />
+      render: (_, r) => (
+        <Button
+          size="small"
+          onClick={() => {
+            setSelectedRoleId(r.roleId);
+            setSearchParams({ roleId: String(r.roleId) });
+            setSelectedModuleId(r.moduleId);
+          }}
+        >
+          Chỉnh sửa
+        </Button>
       ),
     },
   ];
 
-  const rpColumns: ColumnsType<GroupedRolePermRow> = [
-    { title: "Vai trò", dataIndex: "role_name", width: 200 },
-    { title: "Module", dataIndex: "module_name", width: 240 },
-    {
-      title: "Quyền",
-      dataIndex: "action_names",
-      render: (names: string[]) => (
-        <Space wrap size={[4, 4]}>
-          {names.map((n) => (
-            <Tag color="blue" key={n}>
-              {n}
-            </Tag>
-          ))}
-        </Space>
-      ),
-    },
-    {
-      title: "Hành động",
-      key: "action",
-      width: 110,
-      align: "center",
-      render: (_, rec) => (
-        <Space size={4}>
-          <Tooltip title="Chỉnh sửa quyền">
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined style={{ color: "#0e6481" }} />}
-              onClick={() => {
-                setPermInitRole(rec.role_id);
-                setPermInitMod(rec.module_id);
-                setPermOpen(true);
-              }}
-            />
-          </Tooltip>
-          <Popconfirm
-            title="Xoá toàn bộ quyền của vai trò trên module này?"
-            okText="Xoá"
-            cancelText="Huỷ"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => clearRoleModulePerms(rec)}
-          >
-            <Tooltip title="Xoá quyền">
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-              />
-            </Tooltip>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
+  const allModulePermIds = useMemo(
+    () => modulePermissions.map((p) => p.id),
+    [modulePermissions],
+  );
+  const allPermsChecked =
+    allModulePermIds.length > 0 &&
+    allModulePermIds.every((id) => checkedPermissionIds.includes(id));
+
+  const allActionCodeList = useMemo(
+    () => allActions.map((a) => a.code.trim().toLowerCase()),
+    [allActions],
+  );
+  const allActionsChecked =
+    allActionCodeList.length > 0 &&
+    allActionCodeList.every((c) => checkedActionCodes.includes(c));
+
+  const saveButtonLabel =
+    isAllRoles && isAllModules
+      ? "Lưu cho Tất cả Role & Module"
+      : isAllRoles
+        ? "Lưu quyền cho Tất cả Role"
+        : isAllModules
+          ? "Lưu quyền cho Tất cả Module"
+          : "Lưu quyền trên Module này";
 
   return (
-    <Space direction="vertical" size={20} style={{ width: "100%" }}>
-      <Card
-        title="Danh sách module"
-        size="small"
-        extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateMod}>
-            Thêm module
-          </Button>
-        }
-      >
-        <div
-          className="vg-filter-bar"
-          style={{ justifyContent: "space-between", marginBottom: 12 }}
-        >
-          <Input
-            allowClear
-            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="Tìm tên/mã module…"
-            value={moduleKeyword}
-            onChange={(e) => {
-              setModuleKeyword(e.target.value);
-              setModulePage(1);
+    <Spin spinning={initLoading}>
+      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        <Card size="small" style={{ background: "#f8fbfd" }}>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
             }}
-            style={{ width: 260 }}
-          />
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={loadModules}
-            loading={modulesLoading}
           >
-            Tải lại
-          </Button>
-        </div>
+            <Space wrap>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                placeholder="1. Chọn Role…"
+                value={selectedRoleId}
+                onChange={handleRoleChange}
+                style={{ width: 280 }}
+                options={[
+                  { label: "Tất cả Role", value: ALL_OPTION_VALUE },
+                  ...roles.map((r) => ({
+                    label: `${r.name} (${r.code})`,
+                    value: r.id,
+                  })),
+                ]}
+              />
 
-        <Table<UserModule>
-          rowKey="id"
-          size="small"
-          loading={modulesLoading}
-          columns={moduleColumns}
-          dataSource={filteredModules}
-          pagination={{
-            current: modulePage,
-            pageSize: modulePageSize,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (t) => `Tổng ${t} module`,
-            onChange: (p, ps) => {
-              setModulePage(p);
-              setModulePageSize(ps);
-            },
-          }}
-        />
-      </Card>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                placeholder="2. Chọn Module cần phân quyền…"
+                value={selectedModuleId}
+                disabled={selectedRoleId === undefined}
+                onChange={setSelectedModuleId}
+                style={{ width: 320 }}
+                options={[
+                  { label: "Tất cả Module", value: ALL_OPTION_VALUE },
+                  ...modules.map((m) => ({
+                    label: `${m.name} (${m.code})`,
+                    value: m.id,
+                  })),
+                ]}
+              />
+            </Space>
 
-      <Card
-        title="Vai trò & Phân quyền"
-        size="small"
-        extra={
-          <Space>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={loadRolePerms}
-              loading={rpLoading}
+            <Space wrap>
+              <Button
+                icon={<ThunderboltOutlined />}
+                onClick={handleQuickGrantDefaults}
+                loading={quickGranting}
+                disabled={initLoading}
+              >
+                Phân quyền nhanh mặc định
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={() => {
+                  void loadBaseData();
+                  if (selectedRoleId !== undefined) {
+                    void loadRoleData(selectedRoleId, roles);
+                  }
+                  if (selectedModuleId && selectedModuleId !== ALL_OPTION_VALUE) {
+                    void loadModulePermissions(selectedModuleId);
+                  }
+                }}
+                loading={initLoading || roleLoading || modPermsLoading}
+              >
+                Tải lại
+              </Button>
+            </Space>
+          </div>
+        </Card>
+
+        {selectedRoleId === undefined ? (
+          <Card size="small">
+            <Empty description="Vui lòng chọn Role (hoặc 'Tất cả Role') và Module (hoặc 'Tất cả Module') để cấu hình quyền." />
+          </Card>
+        ) : (
+          <>
+            {selectedModuleId !== undefined ? (
+              <Card
+                size="small"
+                title={
+                  isAllModules
+                    ? `Chọn Action áp dụng cho ${isAllRoles ? "Tất cả Role" : "Role đang chọn"} trên Tất cả Module`
+                    : `Quyền trên Module đang chọn (${isAllRoles ? "Áp dụng cho Tất cả Role" : "Role đang chọn"})`
+                }
+                extra={
+                  <Space>
+                    <Checkbox
+                      checked={isAllModules ? allActionsChecked : allPermsChecked}
+                      indeterminate={
+                        isAllModules
+                          ? checkedActionCodes.length > 0 && !allActionsChecked
+                          : checkedPermissionIds.length > 0 && !allPermsChecked
+                      }
+                      disabled={
+                        isAllModules
+                          ? allActionCodeList.length === 0
+                          : allModulePermIds.length === 0
+                      }
+                      onChange={(e) => {
+                        if (isAllModules) {
+                          setCheckedActionCodes(
+                            e.target.checked ? allActionCodeList : [],
+                          );
+                        } else {
+                          setCheckedPermissionIds(
+                            e.target.checked ? allModulePermIds : [],
+                          );
+                        }
+                      }}
+                    >
+                      Chọn tất cả
+                    </Checkbox>
+                    <Button
+                      type="primary"
+                      icon={<SaveOutlined />}
+                      loading={saving}
+                      onClick={handleSavePermissions}
+                    >
+                      {saveButtonLabel}
+                    </Button>
+                  </Space>
+                }
+              >
+                <Spin spinning={modPermsLoading || roleLoading}>
+                  {isAllModules ? (
+                    allActions.length === 0 ? (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        message="Chưa tải được danh sách Action từ Backend."
+                      />
+                    ) : (
+                      <Checkbox.Group
+                        value={checkedActionCodes}
+                        onChange={(vals) =>
+                          setCheckedActionCodes(vals.map((v) => String(v)))
+                        }
+                        style={{ width: "100%" }}
+                      >
+                        <Row gutter={[12, 12]}>
+                          {allActions.map((act) => {
+                            const code = act.code.trim().toLowerCase();
+                            return (
+                              <Col xs={24} sm={12} md={8} key={act.id}>
+                                <Checkbox value={code}>
+                                  <span style={{ fontWeight: 600 }}>
+                                    {act.name}
+                                  </span>{" "}
+                                  <Tag
+                                    color="geekblue"
+                                    style={{
+                                      marginLeft: 4,
+                                      fontFamily: "monospace",
+                                    }}
+                                  >
+                                    {act.code}
+                                  </Tag>
+                                </Checkbox>
+                              </Col>
+                            );
+                          })}
+                        </Row>
+                      </Checkbox.Group>
+                    )
+                  ) : modulePermissions.length === 0 ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message="Module này chưa có Permission nào"
+                      description="Vào mục 'Module & Quyền' → Tab 'Permission' để tạo Permission cho Module này."
+                    />
+                  ) : (
+                    <Checkbox.Group
+                      value={checkedPermissionIds}
+                      onChange={(vals) =>
+                        setCheckedPermissionIds(vals.map((v) => String(v)))
+                      }
+                      style={{ width: "100%" }}
+                    >
+                      <Row gutter={[12, 12]}>
+                        {modulePermissions.map((p) => {
+                          const code =
+                            p.permissionCode ||
+                            p.code ||
+                            `${p.moduleCode || ""}.${p.actionCode || p.action?.code || ""}`;
+                          const label =
+                            p.actionName ||
+                            p.action?.name ||
+                            p.name ||
+                            p.actionCode ||
+                            `Permission #${p.id}`;
+                          return (
+                            <Col xs={24} sm={12} md={8} key={p.id}>
+                              <Checkbox value={p.id}>
+                                <span style={{ fontWeight: 600 }}>{label}</span>{" "}
+                                {code && code !== "." && (
+                                  <Tag
+                                    color="blue"
+                                    style={{
+                                      marginLeft: 4,
+                                      fontFamily: "monospace",
+                                    }}
+                                  >
+                                    {code}
+                                  </Tag>
+                                )}
+                              </Checkbox>
+                            </Col>
+                          );
+                        })}
+                      </Row>
+                    </Checkbox.Group>
+                  )}
+                </Spin>
+              </Card>
+            ) : (
+              <Alert
+                type="info"
+                showIcon
+                message="Chọn một Module (hoặc 'Tất cả Module') ở ô số 2, hoặc bấm 'Chỉnh sửa' trong bảng tổng hợp bên dưới."
+              />
+            )}
+
+            <Card
+              size="small"
+              title={`Tổng hợp Module & Quyền hiện có (${summaryRows.length} dòng)`}
             >
-              Tải lại
-            </Button>
-            <Button
-              type="primary"
-              icon={<SafetyOutlined />}
-              onClick={() => {
-                setPermInitRole(null);
-                setPermInitMod(null);
-                setPermOpen(true);
-              }}
-            >
-              Gán quyền
-            </Button>
-          </Space>
-        }
-      >
-        <Table<GroupedRolePermRow>
-          rowKey="key"
-          size="small"
-          loading={rpLoading}
-          columns={rpColumns}
-          dataSource={rpRows}
-          pagination={{ pageSize: 10 }}
-        />
-      </Card>
-
-      <Modal
-        title={editingMod ? "Cập nhật module" : "Thêm module"}
-        open={modModalOpen}
-        onOk={submitMod}
-        onCancel={() => setModModalOpen(false)}
-        confirmLoading={modSubmitting}
-        okText="Lưu"
-        cancelText="Huỷ"
-        destroyOnClose
-      >
-        <Form form={modForm} layout="vertical" style={{ marginTop: 12 }}>
-          <Form.Item
-            name="name"
-            label="Tên module"
-            rules={[
-              { required: true, message: "Vui lòng nhập tên module" },
-              { min: 2, message: "Tối thiểu 2 ký tự" },
-            ]}
-          >
-            <Input placeholder="VD: Dữ liệu năng suất" />
-          </Form.Item>
-          <Form.Item
-            name="code"
-            label="Mã module (code)"
-            rules={[
-              { required: true, message: "Vui lòng nhập mã module" },
-              {
-                pattern: /^[A-Za-z0-9_-]+$/,
-                message: "Chỉ gồm chữ, số, _, -",
-              },
-            ]}
-          >
-            <Input
-              placeholder="VD: DLNS-VIEW"
-              onChange={(e) =>
-                modForm.setFieldValue("code", e.target.value.toUpperCase())
-              }
-            />
-          </Form.Item>
-          <Form.Item name="description" label="Mô tả">
-            <Input.TextArea rows={2} placeholder="Mô tả module" />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      <PermissionAssignModal
-        open={permOpen}
-        initialRoleId={permInitRole}
-        initialModuleId={permInitMod}
-        onClose={() => setPermOpen(false)}
-        onDone={loadRolePerms}
-      />
-    </Space>
+              <Table
+                rowKey="rowKey"
+                size="small"
+                loading={roleLoading}
+                columns={summaryColumns}
+                dataSource={summaryRows}
+                pagination={
+                  summaryRows.length > 20
+                    ? {
+                        current: summaryPage,
+                        pageSize: 20,
+                        onChange: (p) => setSummaryPage(p),
+                      }
+                    : false
+                }
+              />
+            </Card>
+          </>
+        )}
+      </Space>
+    </Spin>
   );
 };
 

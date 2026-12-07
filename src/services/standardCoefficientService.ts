@@ -1,4 +1,4 @@
-import productionApiClient from "./api/productionApiClient";
+import qlsxApiClient from "./api/qlsxApiClient";
 import type { StandardCoefficient } from "@/types/models";
 
 function extractArray<T>(data: unknown): T[] {
@@ -15,7 +15,7 @@ function extractArray<T>(data: unknown): T[] {
 
 export const standardCoefficientService = {
   list(params: Record<string, unknown> = {}) {
-    return productionApiClient.get<
+    return qlsxApiClient.get<
       StandardCoefficient[] | { data: StandardCoefficient[] }
     >("/standard-coefficients", { params });
   },
@@ -25,22 +25,34 @@ export const standardCoefficientService = {
     const { data } = await this.list(params);
     return extractArray<StandardCoefficient>(data);
   },
-  create(payload: { item_code: string; coefficient: number }) {
-    return productionApiClient.post<StandardCoefficient>(
-      "/standard-coefficients",
-      payload,
+  getById(id: string) {
+    return qlsxApiClient.get<StandardCoefficient>(
+      `/standard-coefficients/${id}`,
     );
+  },
+  create(payload: { item_code: string; coefficient: number }) {
+    return qlsxApiClient.post<StandardCoefficient>("/standard-coefficients", {
+      item_code: payload.item_code.trim(),
+      coefficient: Number(payload.coefficient),
+    });
   },
   update(
-    id: number | string,
-    payload: { item_code: string; coefficient: number },
+    id: string,
+    payload: { item_code?: string; coefficient?: number },
   ) {
-    return productionApiClient.put<StandardCoefficient>(
+    return qlsxApiClient.put<StandardCoefficient>(
       `/standard-coefficients/${id}`,
-      payload,
+      {
+        ...(payload.item_code !== undefined
+          ? { item_code: payload.item_code.trim() }
+          : {}),
+        ...(payload.coefficient !== undefined
+          ? { coefficient: Number(payload.coefficient) }
+          : {}),
+      },
     );
   },
-  remove(id: number | string) {
-    return productionApiClient.delete(`/standard-coefficients/${id}`);
+  remove(id: string) {
+    return qlsxApiClient.delete(`/standard-coefficients/${id}`);
   },
 };

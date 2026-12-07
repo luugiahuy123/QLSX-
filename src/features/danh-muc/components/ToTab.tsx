@@ -7,17 +7,25 @@ import {
   Select,
   Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { teamService } from "@/services/teamService";
 import { workshopService } from "@/services/workshopService";
 import type { Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel } from "@/utils/exportExcel";
 
 interface TeamRow extends Team {
   workshop_name: string;
@@ -26,16 +34,17 @@ interface TeamRow extends Team {
 
 export const ToTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("TO-ADD");
-  const canEdit = hasPermission("TO-EDIT");
-  const canDelete = hasPermission("TO-DELETE");
+  const canAdd = hasPermission("teams.create");
+  const canEdit = hasPermission("teams.update");
+  const canDelete = hasPermission("teams.delete");
+  const { menuState, closeMenu, getRowProps } = useTableContextMenu<TeamRow>();
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [rows, setRows] = useState<TeamRow[]>([]);
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [keyword, setKeyword] = useState("");
-  const [workshopFilter, setWorkshopFilter] = useState<number | undefined>();
+  const [workshopFilter, setWorkshopFilter] = useState<string | undefined>();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -44,33 +53,40 @@ export const ToTab: React.FC = () => {
   const [form] = Form.useForm<{
     name: string;
     code: string;
-    workshop_id: number;
+    workshop_id: string;
   }>();
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [teamList, wsList] = await Promise.all([
-        teamService.listAll(),
+        teamService.listAll(
+          workshopFilter !== undefined ? { workshop_id: workshopFilter } : {},
+        ),
         workshopService.listAll(),
       ]);
       setWorkshops(wsList);
+      const wsMap = new Map(wsList.map((w) => [w.id, w]));
       setRows(
-        teamList.map((r) => ({
-          ...r,
-          workshop_name: r.workshop?.name || "",
-          workshop_code: r.workshop?.code || "",
-        })),
+        teamList.map((r) => {
+          const ws = r.workshop || wsMap.get(r.workshop_id);
+          return {
+            ...r,
+            workshop: ws ?? null,
+            workshop_name: ws?.name || "",
+            workshop_code: ws?.code || "",
+          };
+        }),
       );
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải danh sách tổ",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [workshopFilter]);
 
   useEffect(() => {
     loadData();
@@ -79,7 +95,7 @@ export const ToTab: React.FC = () => {
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     return rows.filter((r) => {
-      if (workshopFilter !== undefined && Number(r.workshop_id) !== workshopFilter) {
+      if (workshopFilter !== undefined && String(r.workshop_id) !== String(workshopFilter)) {
         return false;
       }
       if (!q) return true;
@@ -91,7 +107,7 @@ export const ToTab: React.FC = () => {
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm tổ.");
+      showToast.warning("Bạn không có quyền thêm tổ.");
       return;
     }
     setEditing(null);
@@ -101,7 +117,7 @@ export const ToTab: React.FC = () => {
 
   const openEdit = (r: TeamRow) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa tổ.");
+      showToast.warning("Bạn không có quyền sửa tổ.");
       return;
     }
     setEditing(r);
@@ -124,10 +140,10 @@ export const ToTab: React.FC = () => {
       setSubmitting(true);
       if (editing) {
         await teamService.update(editing.id, payload);
-        notification.success({ message: "Cập nhật tổ thành công" });
+        showToast.success({ message: "Cập nhật tổ thành công" });
       } else {
         await teamService.create(payload);
-        notification.success({ message: "Thêm tổ thành công" });
+        showToast.success({ message: "Thêm tổ thành công" });
       }
       setModalOpen(false);
       await loadData();
@@ -135,27 +151,45 @@ export const ToTab: React.FC = () => {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu tổ thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!canDelete) return;
     try {
       await teamService.remove(id);
-      notification.success({ message: "Đã xoá tổ" });
+      showToast.success({ message: "Đã xoá tổ" });
       await loadData();
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá tổ thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
+  };
+
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows: filtered,
+      sheetName: "To san xuat",
+      fileNamePrefix: "DanhMuc_To",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        { header: "Tên tổ", width: 28, value: (r) => r.name },
+        { header: "Mã tổ", width: 16, value: (r) => r.code },
+        {
+          header: "Thuộc xưởng",
+          width: 26,
+          value: (r) => r.workshop?.name || r.workshop_name || "",
+        },
+      ],
+    });
   };
 
   const columns: ColumnsType<TeamRow> = [
@@ -166,28 +200,26 @@ export const ToTab: React.FC = () => {
       align: "center",
       render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
     },
-    { title: "Tên tổ", dataIndex: "name" },
-    { title: "Mã tổ", dataIndex: "code", width: 160, align: "center" },
+    {
+      title: "Tên tổ",
+      dataIndex: "name",
+      width: "38%",
+      align: "left",
+      render: (name: string) => (
+        <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          {name}
+        </span>
+      ),
+    },
+    { title: "Mã tổ", dataIndex: "code", width: "24%", align: "center" },
     {
       title: "Thuộc xưởng",
       key: "workshop",
-      width: 240,
-      render: (_, record) => record.workshop?.name || record.workshop_name || "",
-    },
-    {
-      title: "Thao tác",
-      key: "actions",
-      width: 140,
-      align: "center",
+      align: "left",
       render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá tổ này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
+        <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          {record.workshop?.name || record.workshop_name || ""}
+        </span>
       ),
     },
   ];
@@ -228,6 +260,13 @@ export const ToTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
           </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={filtered.length === 0}
+          >
+            Xuất Excel
+          </Button>
         </Space>
 
         {canAdd && (
@@ -243,6 +282,7 @@ export const ToTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         pagination={{
           current: currentPage,
           pageSize,
@@ -254,6 +294,39 @@ export const ToTab: React.FC = () => {
             setPageSize(ps);
           },
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: {
+                    title:
+                      "Xoá tổ này? (Không thể xoá tổ đã có dữ liệu năng suất, lỗi hoặc định mức liên quan)",
+                  },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal

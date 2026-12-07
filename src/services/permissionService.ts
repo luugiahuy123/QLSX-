@@ -27,13 +27,13 @@ export const permissionService = {
       params,
     });
   },
-  assignPermissions(roleId: number, permissionIds: number[]) {
+  assignPermissions(roleId: string, permissionIds: string[]) {
     return userApiClient.post("/role-permissions", { roleId, permissionIds });
   },
   updateRolePermission(
-    roleId: number,
-    moduleId: number,
-    permissionIds: number[] = [],
+    roleId: string,
+    moduleId: string,
+    permissionIds: string[] = [],
   ) {
     return userApiClient.post("/permissions/update-role-permission", {
       roleId,
@@ -46,8 +46,8 @@ export const permissionService = {
   },
   addUserRole(
     user_id: number,
-    role_id: number,
-    module_id: number | null = null,
+    role_id: string,
+    module_id: string | null = null,
   ) {
     return userApiClient.post("/add-user-roles", {
       user_id,

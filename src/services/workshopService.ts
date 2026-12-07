@@ -1,4 +1,4 @@
-import productionApiClient from "./api/productionApiClient";
+import qlsxApiClient from "./api/qlsxApiClient";
 import type { Workshop } from "@/types/models";
 
 function extractArray<T>(data: unknown): T[] {
@@ -15,23 +15,31 @@ function extractArray<T>(data: unknown): T[] {
 
 export const workshopService = {
   list(params: Record<string, unknown> = {}) {
-    return productionApiClient.get<Workshop[] | { data: Workshop[] }>(
-      "/workshops",
-      { params },
-    );
+    return qlsxApiClient.get<Workshop[] | { data: Workshop[] }>("/workshops", {
+      params,
+    });
   },
   async listAll(params: Record<string, unknown> = {}): Promise<Workshop[]> {
     const { data } = await this.list(params);
     return extractArray<Workshop>(data);
   },
+  getById(id: string) {
+    return qlsxApiClient.get<Workshop>(`/workshops/${id}`);
+  },
   create(payload: { name: string; code: string }) {
-    return productionApiClient.post<Workshop>("/workshops", payload);
+    return qlsxApiClient.post<Workshop>("/workshops", {
+      code: payload.code.trim(),
+      name: payload.name.trim(),
+    });
   },
-  update(id: number | string, payload: { name: string; code: string }) {
-    return productionApiClient.put<Workshop>(`/workshops/${id}`, payload);
+  update(id: string, payload: { name: string; code: string }) {
+    return qlsxApiClient.put<Workshop>(`/workshops/${id}`, {
+      code: payload.code.trim(),
+      name: payload.name.trim(),
+    });
   },
-  remove(id: number | string) {
-    return productionApiClient.delete(`/workshops/${id}`);
+  remove(id: string) {
+    return qlsxApiClient.delete(`/workshops/${id}`);
   },
   toOptions(rows: Workshop[] = []) {
     return rows.map((r) => ({

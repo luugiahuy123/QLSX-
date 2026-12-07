@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Form, Input, Modal, notification } from "antd";
+import { Form, Input, Modal } from "antd";
+import { showToast } from "@/utils/toast";
 import { authService } from "@/services/authService";
 import { extractAxiosErrorMessage } from "@/utils/errors";
 
@@ -26,7 +27,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       const values = await form.validateFields();
       setLoading(true);
       await authService.changePassword(values);
-      notification.success({
+      showToast.success({
         message: "Đổi mật khẩu thành công",
         description: "Mật khẩu của bạn đã được cập nhật.",
       });
@@ -36,7 +37,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Không thể đổi mật khẩu",
         description: extractAxiosErrorMessage(
           err,

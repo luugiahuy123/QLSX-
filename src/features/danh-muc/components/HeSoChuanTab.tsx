@@ -8,11 +8,13 @@ import {
   Modal,
   Space,
   Table,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
   ExclamationCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -22,8 +24,10 @@ import { standardCoefficientService } from "@/services/standardCoefficientServic
 import { productivityEntryService } from "@/services/productivityEntryService";
 import type { StandardCoefficient } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { extractQlsxMutationError } from "@/utils/errors";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
+import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 interface MissingCodeRow {
   item_code: string;
@@ -87,11 +91,13 @@ function extractItemCode(row: Record<string, unknown>): string {
 
 export const HeSoChuanTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("HSC-ADD");
-  const canEdit = hasPermission("HSC-EDIT");
-  const canDelete = hasPermission("HSC-DELETE");
+  const canAdd = hasPermission("standard-coefficients.create");
+  const canEdit = hasPermission("standard-coefficients.update");
+  const canDelete = hasPermission("standard-coefficients.delete");
 
   const [loading, setLoading] = useState(false);
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<StandardCoefficient>();
   const [submitting, setSubmitting] = useState(false);
   const [rows, setRows] = useState<StandardCoefficient[]>([]);
   const [keyword, setKeyword] = useState("");
@@ -106,6 +112,7 @@ export const HeSoChuanTab: React.FC = () => {
   const [missingLoading, setMissingLoading] = useState(false);
   const [missingModalOpen, setMissingModalOpen] = useState(false);
   const [missingFilter, setMissingFilter] = useState("");
+  const [missingPage, setMissingPage] = useState(1);
 
   const checkMissing = useCallback(async (openModal = false) => {
     setMissingLoading(true);
@@ -138,9 +145,9 @@ export const HeSoChuanTab: React.FC = () => {
       }
     } catch (err) {
       if (openModal) {
-        notification.error({
+        showToast.error({
           message: "Không thể kiểm tra danh sách mã thiếu",
-          description: extractAxiosErrorMessage(err),
+          description: extractQlsxMutationError(err),
         });
       }
     } finally {
@@ -161,9 +168,9 @@ export const HeSoChuanTab: React.FC = () => {
       );
       setRows(list);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải hệ số chuẩn",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setLoading(false);
@@ -193,7 +200,7 @@ export const HeSoChuanTab: React.FC = () => {
 
   const openCreate = () => {
     if (!canAdd) {
-      message.warning("Bạn không có quyền thêm hệ số chuẩn.");
+      showToast.warning("Bạn không có quyền thêm hệ số chuẩn.");
       return;
     }
     setEditing(null);
@@ -203,7 +210,7 @@ export const HeSoChuanTab: React.FC = () => {
 
   const openEdit = (r: StandardCoefficient) => {
     if (!canEdit) {
-      message.warning("Bạn không có quyền sửa hệ số chuẩn.");
+      showToast.warning("Bạn không có quyền sửa hệ số chuẩn.");
       return;
     }
     setEditing(r);
@@ -222,16 +229,16 @@ export const HeSoChuanTab: React.FC = () => {
         coefficient: Number(values.coefficient),
       };
       if (!body.item_code || Number.isNaN(body.coefficient)) {
-        message.error("Dữ liệu mã hàng hoặc hệ số không hợp lệ.");
+        showToast.error("Dữ liệu mã hàng hoặc hệ số không hợp lệ.");
         return;
       }
       setSubmitting(true);
       if (editing) {
         await standardCoefficientService.update(editing.id, body);
-        notification.success({ message: "Cập nhật hệ số chuẩn thành công" });
+        showToast.success({ message: "Cập nhật hệ số chuẩn thành công" });
       } else {
         await standardCoefficientService.create(body);
-        notification.success({ message: "Thêm hệ số chuẩn thành công" });
+        showToast.success({ message: "Thêm hệ số chuẩn thành công" });
       }
       setModalOpen(false);
       await loadData();
@@ -240,28 +247,55 @@ export const HeSoChuanTab: React.FC = () => {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu hệ số chuẩn thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!canDelete) return;
+  const handleDelete = async (id: string) => {
+    if (!canDelete) {
+      showToast.warning("Bạn không có quyền xoá hệ số chuẩn.");
+      return;
+    }
     try {
+      const beforeCount = filtered.slice(
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize,
+      ).length;
       await standardCoefficientService.remove(id);
-      notification.success({ message: "Đã xoá hệ số chuẩn" });
+      showToast.success({ message: "Đã xoá hệ số chuẩn" });
       await loadData();
+      if (beforeCount === 1 && currentPage > 1) {
+        setCurrentPage((p) => p - 1);
+      }
       await checkMissing(false);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá hệ số chuẩn thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
+  };
+
+  const handleExportExcel = () => {
+    exportToExcel({
+      rows: filtered,
+      sheetName: "He so chuan",
+      fileNamePrefix: "DanhMuc_HeSoChuan",
+      columns: [
+        { header: "STT", width: 8, value: (_, i) => i + 1 },
+        { header: "Mã hàng", width: 24, value: (r) => r.item_code },
+        {
+          header: "Hệ số",
+          width: 16,
+          value: (r) => toExportNumber(r.coefficient),
+        },
+      ],
+    });
   };
 
   const columns: ColumnsType<StandardCoefficient> = [
@@ -272,30 +306,23 @@ export const HeSoChuanTab: React.FC = () => {
       align: "center",
       render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
     },
-    { title: "Mã hàng", dataIndex: "item_code" },
     {
-      title: "Hệ số",
-      dataIndex: "coefficient",
-      width: 180,
-      align: "right",
-      render: (val: unknown) => (
-        <span className="tabular-nums">{formatCoef(val)}</span>
+      title: "Mã hàng",
+      dataIndex: "item_code",
+      align: "left",
+      render: (code: string) => (
+        <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
+          {code}
+        </span>
       ),
     },
     {
-      title: "Thao tác",
-      key: "actions",
-      width: 140,
-      align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá hệ số chuẩn này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
+      title: "Hệ số",
+      dataIndex: "coefficient",
+      width: "30%",
+      align: "right",
+      render: (val: unknown) => (
+        <span className="tabular-nums">{formatCoef(val)}</span>
       ),
     },
   ];
@@ -320,6 +347,13 @@ export const HeSoChuanTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={handleExportExcel}
+            disabled={filtered.length === 0}
+          >
+            Xuất Excel
           </Button>
         </Space>
 
@@ -347,6 +381,7 @@ export const HeSoChuanTab: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         pagination={{
           current: currentPage,
           pageSize,
@@ -358,6 +393,36 @@ export const HeSoChuanTab: React.FC = () => {
             setPageSize(ps);
           },
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openEdit(record),
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: { title: "Xoá hệ số chuẩn này?" },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
       />
 
       <Modal
@@ -374,9 +439,12 @@ export const HeSoChuanTab: React.FC = () => {
           <Form.Item
             name="item_code"
             label="Mã hàng"
-            rules={[{ required: true, message: "Vui lòng nhập mã hàng" }]}
+            rules={[
+              { required: true, whitespace: true, message: "Vui lòng nhập mã hàng" },
+              { max: 100, message: "Mã hàng tối đa 100 ký tự" },
+            ]}
           >
-            <Input placeholder="Nhập mã hàng" />
+            <Input maxLength={100} placeholder="Nhập mã hàng" />
           </Form.Item>
           <Form.Item
             name="coefficient"
@@ -385,6 +453,7 @@ export const HeSoChuanTab: React.FC = () => {
           >
             <InputNumber
               min={0}
+              precision={4}
               step={0.0001}
               style={{ width: "100%" }}
               placeholder="VD: 1.2500"
@@ -406,7 +475,10 @@ export const HeSoChuanTab: React.FC = () => {
           prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
           placeholder="Tìm mã…"
           value={missingFilter}
-          onChange={(e) => setMissingFilter(e.target.value)}
+          onChange={(e) => {
+            setMissingFilter(e.target.value);
+            setMissingPage(1);
+          }}
           style={{ marginBottom: 12 }}
         />
         <Table<MissingCodeRow>
@@ -414,9 +486,21 @@ export const HeSoChuanTab: React.FC = () => {
           size="small"
           bordered
           dataSource={filteredMissing}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
+          pagination={{
+            current: missingPage,
+            pageSize: 10,
+            showSizeChanger: false,
+            onChange: (p) => setMissingPage(p),
+          }}
           columns={[
-            { title: "Mã hàng", dataIndex: "item_code", key: "item_code" },
+            {
+              title: "STT",
+              key: "stt",
+              width: 70,
+              align: "center",
+              render: (_, __, idx) => (missingPage - 1) * 10 + idx + 1,
+            },
+            { title: "Mã hàng", dataIndex: "item_code", key: "item_code", align: "center" },
             {
               title: "Số lần xuất hiện (Năng suất)",
               dataIndex: "count",

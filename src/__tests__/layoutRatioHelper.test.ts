@@ -7,11 +7,11 @@ import {
 
 describe("layoutRatioHelper", () => {
   const coeffMap = buildCoeffMap([
-    { id: 1, item_code: "66-84008-01", layout_ratio: 0.5 },
-    { id: 2, item_code: "66-84008-02", layout_ratio: 0.75 },
-    { id: 3, item_code: "66-84008-03", layout_ratio: 1.0 },
-    { id: 4, item_code: "66-84008-04", layout_ratio: 1.25 },
-    { id: 5, item_code: "66-84008-S2", layout_ratio: 1.4 },
+    { id: "00000000-0000-0000-0000-000000000001", item_code: "66-84008-01", layout_ratio: 0.5 },
+    { id: "00000000-0000-0000-0000-000000000002", item_code: "66-84008-02", layout_ratio: 0.75 },
+    { id: "00000000-0000-0000-0000-000000000003", item_code: "66-84008-03", layout_ratio: 1.0 },
+    { id: "00000000-0000-0000-0000-000000000004", item_code: "66-84008-04", layout_ratio: 1.25 },
+    { id: "00000000-0000-0000-0000-000000000005", item_code: "66-84008-S2", layout_ratio: 1.4 },
   ]);
 
   it("extracts base prefix by first two hyphen segments", () => {

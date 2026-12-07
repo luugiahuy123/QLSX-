@@ -4,42 +4,75 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Space,
   Table,
-  notification,
+  Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
-import { roleService } from "@/services/roleService";
-import type { Role } from "@/types/models";
+import {
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  SearchOutlined,
+  StopOutlined,
+  ThunderboltOutlined,
+} from "@ant-design/icons";
+import { useNavigate } from "react-router-dom";
+import { rbacService } from "@/services/rbacService";
+import type { RbacRoleDto } from "@/types/rbac";
 import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { showToast } from "@/utils/toast";
 
 interface RoleFormValues {
-  name: string;
   code: string;
+  name: string;
+}
+
+const QUICK_CREATE_ROLES: Array<{ code: string; name: string }> = [
+  { code: "M-MALOI", name: "Mã lỗi" },
+  { code: "M-XUONG", name: "Xưởng" },
+  { code: "M-TO", name: "Tổ" },
+  { code: "M-CONGDOAN", name: "Công đoạn" },
+  { code: "M-HESOCHUAN", name: "Hệ số chuẩn" },
+  { code: "M-HESOLAYOUT", name: "Hệ số layout" },
+  { code: "M-NSTN", name: "Năng suất theo ngày" },
+  { code: "M-NSCTLAYOUT", name: "Năng suất chuẩn theo layout" },
+  { code: "M-DIENTICHCHUAN", name: "Diện tích chuẩn" },
+  { code: "M-DLNS", name: "Dữ liệu và năng suất" },
+  { code: "M-ERROR", name: "Dữ liệu lỗi" },
+  { code: "M-BCNS", name: "Báo cáo năng suất" },
+  { code: "M-TKL", name: "Thống kê lỗi" },
+];
+
+function isRoleActive(r: RbacRoleDto): boolean {
+  if (r.isActive !== undefined) return r.isActive === true || r.isActive === 1;
+  if (r.status !== undefined) return r.status === 1;
+  return true;
 }
 
 export const RoleManagementPage: React.FC = () => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [rows, setRows] = useState<Role[]>([]);
+  const [quickCreating, setQuickCreating] = useState(false);
+  const [rows, setRows] = useState<RbacRoleDto[]>([]);
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(20);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<Role | null>(null);
+  const [editing, setEditing] = useState<RbacRoleDto | null>(null);
   const [form] = Form.useForm<RoleFormValues>();
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await roleService.list();
-      setRows(Array.isArray(data) ? data : []);
+      setRows(await rbacService.getRoles());
     } catch (err) {
-      notification.error({
-        message: "Không thể tải danh sách chức năng",
+      showToast.error({
+        message: "Không thể tải danh sách Role",
         description: extractAxiosErrorMessage(err),
       });
     } finally {
@@ -48,7 +81,7 @@ export const RoleManagementPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadRoles();
+    void loadRoles();
   }, [loadRoles]);
 
   const filtered = useMemo(() => {
@@ -56,51 +89,42 @@ export const RoleManagementPage: React.FC = () => {
     if (!q) return rows;
     return rows.filter(
       (r) =>
-        r.name?.toLowerCase().includes(q) || r.code?.toLowerCase().includes(q),
+        (r.name || "").toLowerCase().includes(q) ||
+        (r.code || "").toLowerCase().includes(q),
     );
   }, [rows, search]);
 
   const openCreate = () => {
     setEditing(null);
-    form.setFieldsValue({ name: "", code: "" });
+    form.setFieldsValue({ code: "", name: "" });
     setModalOpen(true);
   };
 
-  const openEdit = (record: Role) => {
+  const openEdit = (record: RbacRoleDto) => {
     setEditing(record);
-    form.setFieldsValue({ name: record.name, code: record.code });
+    form.setFieldsValue({ code: record.code, name: record.name });
     setModalOpen(true);
   };
 
   const handleSubmit = async () => {
     try {
       const values = await form.validateFields();
-      const payload = {
-        name: values.name.trim(),
-        code: values.code.trim().toUpperCase(),
-      };
       setSubmitting(true);
       if (editing) {
-        await roleService.update(editing.id, payload);
-        await loadRoles();
-        notification.success({ message: "Cập nhật chức năng thành công" });
+        await rbacService.updateRole(editing.id, values);
+        showToast.success({ message: "Cập nhật Role thành công" });
       } else {
-        const { data } = await roleService.create(payload);
-        const created = data?.role || data;
-        if (created?.id) {
-          setRows((prev) => [created, ...prev]);
-        } else {
-          await loadRoles();
-        }
-        notification.success({ message: "Thêm chức năng thành công" });
+        await rbacService.createRole(values);
+        showToast.success({ message: "Thêm Role thành công" });
       }
       setModalOpen(false);
+      await loadRoles();
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
-        message: "Lưu chức năng thất bại",
+      showToast.error({
+        message: "Lưu Role thất bại",
         description: extractAxiosErrorMessage(err),
       });
     } finally {
@@ -108,40 +132,162 @@ export const RoleManagementPage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDeactivate = async (id: string) => {
     try {
-      await roleService.remove(id);
-      setRows((prev) => prev.filter((r) => r.id !== id));
-      notification.success({ message: "Đã xoá chức năng" });
+      await rbacService.deactivateRole(id);
+      showToast.success({ message: "Đã ngừng sử dụng Role" });
+      await loadRoles();
     } catch (err) {
-      notification.error({
-        message: "Xoá chức năng thất bại",
+      showToast.error({
+        message: "Ngừng sử dụng Role thất bại",
         description: extractAxiosErrorMessage(err),
       });
     }
   };
 
-  const columns: ColumnsType<Role> = [
+  const handleQuickCreateRoles = () => {
+    const existingCodes = new Set(
+      rows.map((r) => (r.code || "").trim().toUpperCase()).filter(Boolean),
+    );
+    const missing = QUICK_CREATE_ROLES.filter(
+      (item) => !existingCodes.has(item.code.toUpperCase()),
+    );
+
+    if (missing.length === 0) {
+      showToast.info({
+        message: "Đã đủ 13 Role",
+        description: "Tất cả 13 Role mặc định đều đã tồn tại.",
+      });
+      return;
+    }
+
+    const skippedCount = QUICK_CREATE_ROLES.length - missing.length;
+    Modal.confirm({
+      title: `Tạo nhanh ${missing.length} Role QLSX`,
+      content: (
+        <div>
+          <p style={{ marginBottom: 8 }}>
+            Sẽ tạo mới <strong>{missing.length}</strong> Role chưa có
+            {skippedCount > 0 ? ` (bỏ qua ${skippedCount} Role đã tồn tại)` : ""}:
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {missing.map((r) => (
+              <Tag color="blue" key={r.code} style={{ margin: 0 }}>
+                {r.code} — {r.name}
+              </Tag>
+            ))}
+          </div>
+        </div>
+      ),
+      okText: "Tạo ngay",
+      cancelText: "Huỷ",
+      width: 560,
+      onOk: async () => {
+        setQuickCreating(true);
+        let successCount = 0;
+        const failedItems: string[] = [];
+        try {
+          for (const item of missing) {
+            try {
+              await rbacService.createRole(item);
+              successCount += 1;
+            } catch (err) {
+              failedItems.push(
+                `${item.code}: ${extractAxiosErrorMessage(err)}`,
+              );
+            }
+          }
+
+          await loadRoles();
+
+          if (failedItems.length === 0) {
+            showToast.success({
+              message: `Đã tạo thành công ${successCount} Role`,
+            });
+          } else {
+            showToast.warning({
+              message: `Tạo thành công ${successCount}/${missing.length} Role`,
+              description: failedItems.slice(0, 3).join(" | "),
+            });
+          }
+        } finally {
+          setQuickCreating(false);
+        }
+      },
+    });
+  };
+
+  const columns: ColumnsType<RbacRoleDto> = [
     {
       title: "STT",
       key: "stt",
-      width: 80,
+      width: 70,
       align: "center",
-      render: (_, __, idx) => (currentPage - 1) * pageSize + idx + 1,
+      render: (_, __, idx) => (
+        <span className="tabular-nums">
+          {(currentPage - 1) * pageSize + idx + 1}
+        </span>
+      ),
     },
-    { title: "Tên chức năng", dataIndex: "name", width: 260 },
-    { title: "Mã chức năng", dataIndex: "code", width: 200, align: "center" },
+    {
+      title: "Mã Role",
+      dataIndex: "code",
+      width: 220,
+      align: "center",
+      render: (code: string) => <Tag color="blue">{code}</Tag>,
+    },
+    {
+      title: "Tên Role",
+      dataIndex: "name",
+      align: "left",
+      render: (name: string) => (
+        <span style={{ fontWeight: 600, whiteSpace: "normal", wordBreak: "break-word" }}>
+          {name}
+        </span>
+      ),
+    },
+    {
+      title: "Trạng thái",
+      key: "status",
+      width: 140,
+      align: "center",
+      render: (_, r) => {
+        const active = isRoleActive(r);
+        return (
+          <Tag color={active ? "green" : "default"}>
+            {active ? "Đang dùng" : "Ngưng sử dụng"}
+          </Tag>
+        );
+      },
+    },
     {
       title: "Thao tác",
-      key: "action",
-      width: 120,
+      key: "actions",
+      width: 220,
       align: "center",
-      render: (_, record) => (
-        <TableActionButtons
-          confirmTitle="Xoá chức năng này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
+      render: (_, r) => (
+        <Space size={4}>
+          <Button
+            size="small"
+            icon={<SafetyCertificateOutlined />}
+            onClick={() => navigate(`/settings/access-control?roleId=${r.id}`)}
+          >
+            Phân quyền
+          </Button>
+          <Button
+            size="small"
+            icon={<EditOutlined />}
+            onClick={() => openEdit(r)}
+          />
+          {isRoleActive(r) && (
+            <Popconfirm
+              title="Ngừng sử dụng Role này?"
+              onConfirm={() => handleDeactivate(r.id)}
+            >
+              <Button size="small" danger icon={<StopOutlined />} />
+            </Popconfirm>
+          )}
+        </Space>
       ),
     },
   ];
@@ -150,21 +296,25 @@ export const RoleManagementPage: React.FC = () => {
     <div>
       <div
         className="vg-filter-bar"
-        style={{ justifyContent: "space-between", marginBottom: 16 }}
+        style={{
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 10,
+          marginBottom: 16,
+        }}
       >
         <Input
           allowClear
           prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-          placeholder="Tìm theo tên, mã chức năng…"
+          placeholder="Tìm theo mã hoặc tên Role…"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
             setCurrentPage(1);
           }}
-          onPressEnter={loadRoles}
-          style={{ width: 280 }}
+          style={{ width: 300 }}
         />
-        <Space>
+        <Space wrap>
           <Button
             icon={<ReloadOutlined />}
             onClick={loadRoles}
@@ -172,24 +322,33 @@ export const RoleManagementPage: React.FC = () => {
           >
             Tải lại
           </Button>
+          <Button
+            icon={<ThunderboltOutlined />}
+            onClick={handleQuickCreateRoles}
+            loading={quickCreating}
+            disabled={loading}
+          >
+            Tạo nhanh 13 Role
+          </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            Thêm chức năng
+            Thêm Role
           </Button>
         </Space>
       </div>
 
-      <Table<Role>
+      <Table<RbacRoleDto>
         rowKey="id"
         size="middle"
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        scroll={{ x: 780 }}
         pagination={{
           current: currentPage,
           pageSize,
           showSizeChanger: true,
-          showQuickJumper: true,
-          showTotal: (t) => `Tổng ${t} chức năng`,
+          pageSizeOptions: [20, 50, 100],
+          showTotal: (t) => `Tổng ${t} Role`,
           onChange: (p, ps) => {
             setCurrentPage(p);
             setPageSize(ps);
@@ -198,7 +357,7 @@ export const RoleManagementPage: React.FC = () => {
       />
 
       <Modal
-        title={editing ? "Cập nhật chức năng" : "Thêm chức năng"}
+        title={editing ? "Cập nhật Role" : "Thêm Role mới"}
         open={modalOpen}
         onOk={handleSubmit}
         onCancel={() => setModalOpen(false)}
@@ -210,32 +369,32 @@ export const RoleManagementPage: React.FC = () => {
       >
         <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
           <Form.Item
-            name="name"
-            label="Tên chức năng"
-            rules={[
-              { required: true, message: "Vui lòng nhập tên chức năng" },
-              { min: 2, message: "Tối thiểu 2 ký tự" },
-            ]}
-          >
-            <Input placeholder="VD: Quản lý năng suất" />
-          </Form.Item>
-          <Form.Item
             name="code"
-            label="Mã chức năng"
+            label="Mã Role"
             rules={[
-              { required: true, message: "Vui lòng nhập mã chức năng" },
+              { required: true, message: "Vui lòng nhập mã Role" },
               {
-                pattern: /^[A-Za-z0-9_-]+$/,
-                message: "Chỉ gồm chữ, số, _, -",
+                pattern: /^[A-Za-z0-9_.-]+$/,
+                message: "Chỉ gồm chữ, số, _, -, .",
               },
             ]}
           >
             <Input
-              placeholder="VD: MANAGER_NS"
+              placeholder="VD: QLSX_SUPERVISOR"
               onBlur={(e) =>
                 form.setFieldValue("code", e.target.value.trim().toUpperCase())
               }
             />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="Tên Role"
+            rules={[
+              { required: true, message: "Vui lòng nhập tên Role" },
+              { min: 2, message: "Tối thiểu 2 ký tự" },
+            ]}
+          >
+            <Input placeholder="VD: Giám sát sản xuất" />
           </Form.Item>
         </Form>
       </Modal>

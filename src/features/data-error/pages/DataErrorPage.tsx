@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   DatePicker,
@@ -9,29 +10,37 @@ import {
   Space,
   Table,
   Tag,
-  notification,
+  Tooltip,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
   ClearOutlined,
+  DeleteOutlined,
   DownloadOutlined,
+  EditOutlined,
   PlusOutlined,
   SearchOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
+import { AlertTriangle } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import utc from "dayjs/plugin/utc";
 import * as XLSX from "xlsx";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
 import { stageService } from "@/services/stageService";
-import { dataErrorService } from "@/services/dataErrorService";
+import {
+  dataErrorService,
+  type DataErrorQueryParams,
+} from "@/services/dataErrorService";
 import type { DataErrorRecord, Stage, Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractAxiosErrorMessage } from "@/utils/errors";
+import { extractQlsxMutationError } from "@/utils/errors";
 import { PageHeader } from "@/components/common/PageHeader";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
 import { DateErrorModal } from "../components/DateErrorModal";
 import { ImportExcelModal } from "../components/ImportExcelModal";
 
@@ -45,16 +54,25 @@ function formatDate(v?: string | null): string {
 }
 
 function formatNumber(v: unknown): string {
-  if (v === null || v === undefined || v === "") return "0";
+  if (v === null || v === undefined || v === "") return "—";
   const n = Number(v);
-  return Number.isFinite(n) ? Math.round(n).toLocaleString("vi-VN") : "0";
+  return Number.isFinite(n) ? Math.round(n).toLocaleString("vi-VN") : "—";
+}
+
+function toNumberOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 
 export const DataErrorPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canAdd = hasPermission("ERROR-ADD");
-  const canEdit = hasPermission("ERROR-EDIT");
-  const canDelete = hasPermission("ERROR-DELETE");
+  const canView = hasPermission("data-errors.view");
+  const canAdd = hasPermission("data-errors.create");
+  const canEdit = hasPermission("data-errors.update");
+  const canDelete = hasPermission("data-errors.delete");
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<DataErrorRecord>();
 
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -62,8 +80,8 @@ export const DataErrorPage: React.FC = () => {
 
   const [orderNo, setOrderNo] = useState("");
   const [itemCode, setItemCode] = useState("");
-  const [workshopId, setWorkshopId] = useState<number | undefined>();
-  const [teamId, setTeamId] = useState<number | undefined>();
+  const [workshopId, setWorkshopId] = useState<string | undefined>();
+  const [teamId, setTeamId] = useState<string | undefined>();
   const [dateFrom, setDateFrom] = useState<Dayjs | null>(null);
   const [dateTo, setDateTo] = useState<Dayjs | null>(null);
 
@@ -73,7 +91,7 @@ export const DataErrorPage: React.FC = () => {
   const [recalcLoading, setRecalcLoading] = useState(false);
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(50);
   const [total, setTotal] = useState(0);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -97,8 +115,8 @@ export const DataErrorPage: React.FC = () => {
     [stageNameByCode],
   );
 
-  const buildFilterParams = useCallback(() => {
-    const p: Record<string, unknown> = {};
+  const buildFilterParams = useCallback((): DataErrorQueryParams => {
+    const p: DataErrorQueryParams = {};
     if (orderNo.trim()) p.order_no = orderNo.trim();
     if (itemCode.trim()) p.item_code = itemCode.trim();
     if (workshopId !== undefined) p.workshop_id = workshopId;
@@ -112,8 +130,9 @@ export const DataErrorPage: React.FC = () => {
     async (
       targetPage = page,
       targetSize = pageSize,
-      filterOverride?: Record<string, unknown>,
+      filterOverride?: DataErrorQueryParams,
     ) => {
+      if (!canView) return;
       setLoading(true);
       try {
         const filters = filterOverride ?? buildFilterParams();
@@ -121,7 +140,6 @@ export const DataErrorPage: React.FC = () => {
           ...filters,
           page: targetPage,
           per_page: targetSize,
-          _ts: Date.now(),
         });
 
         if (Array.isArray(data)) {
@@ -150,18 +168,19 @@ export const DataErrorPage: React.FC = () => {
           setPage(currentVal);
         }
       } catch (err) {
-        notification.error({
+        showToast.error({
           message: "Không thể tải dữ liệu lỗi",
-          description: extractAxiosErrorMessage(err),
+          description: extractQlsxMutationError(err),
         });
       } finally {
         setLoading(false);
       }
     },
-    [page, pageSize, buildFilterParams],
+    [canView, page, pageSize, buildFilterParams],
   );
 
   useEffect(() => {
+    if (!canView) return;
     Promise.all([
       workshopService.listAll(),
       teamService.listAll(),
@@ -176,11 +195,11 @@ export const DataErrorPage: React.FC = () => {
 
     fetchRows(1, pageSize, {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canView]);
 
   const filteredTeams = useMemo(() => {
     if (!workshopId) return [];
-    return teams.filter((t) => Number(t.workshop_id) === Number(workshopId));
+    return teams.filter((t) => String(t.workshop_id) === String(workshopId));
   }, [teams, workshopId]);
 
   const handleSearch = () => {
@@ -197,36 +216,44 @@ export const DataErrorPage: React.FC = () => {
     fetchRows(1, pageSize, {});
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     try {
       await dataErrorService.remove(id);
-      notification.success({ message: "Đã xoá bản ghi lỗi" });
+      showToast.success({ message: "Đã xoá bản ghi lỗi" });
       await fetchRows(page, pageSize);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá bản ghi thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     }
   };
 
   const handleRecalculate = () => {
+    const filters = buildFilterParams();
+    const hasFilter = Object.keys(filters).length > 0;
     Modal.confirm({
-      title: "Tính lại SL quy đổi",
-      content:
-        "Hệ thống sẽ tính lại số lượng lỗi quy đổi bộ → cái cho các bản ghi khớp bộ lọc hiện tại. Tiếp tục?",
+      title: hasFilter
+        ? "Tính lại SL quy đổi theo bộ lọc"
+        : "Cảnh báo: Tính lại toàn bộ dữ liệu lỗi",
+      content: hasFilter
+        ? "Hệ thống sẽ tính lại số lượng lỗi quy đổi bộ → cái cho các bản ghi khớp bộ lọc hiện tại. Tiếp tục?"
+        : "Bạn chưa chọn bộ lọc nào. Hệ thống sẽ tính lại số lượng lỗi quy đổi cho TOÀN BỘ dữ liệu lỗi lịch sử. Thao tác này có thể mất thời gian, bạn chắc chắn muốn tiếp tục?",
       okText: "Thực hiện",
+      okButtonProps: hasFilter ? undefined : { danger: true },
       cancelText: "Huỷ",
       async onOk() {
         setRecalcLoading(true);
         try {
-          await dataErrorService.recalculateConvertedQty(buildFilterParams());
-          notification.success({ message: "Đã tính lại SL quy đổi" });
+          const { data } = await dataErrorService.recalculateConvertedQty(filters);
+          showToast.success({
+            message: data?.message || "Đã tính lại SL quy đổi",
+          });
           await fetchRows(page, pageSize);
         } catch (err) {
-          notification.error({
+          showToast.error({
             message: "Tính lại thất bại",
-            description: extractAxiosErrorMessage(err),
+            description: extractQlsxMutationError(err),
           });
         } finally {
           setRecalcLoading(false);
@@ -255,7 +282,7 @@ export const DataErrorPage: React.FC = () => {
         "Đơn hàng": r.order_no || "",
         "Mã hàng": r.item_code || "",
         "SL lỗi": r.error_qty ?? 0,
-        "SL lỗi quy đổi bộ → cái": r.error_qty_converted ?? 0,
+        "SL lỗi quy đổi bộ → cái": toNumberOrNull(r.error_qty_converted),
         "Mã lỗi 1": r.error_code_1 || "",
         "Công đoạn PS 1": r.error_stage_1 ? stageLabel(r.error_stage_1) : "",
         "Mã lỗi 2": r.error_code_2 || "",
@@ -273,9 +300,9 @@ export const DataErrorPage: React.FC = () => {
         `du-lieu-loi-${dayjs().format("YYYYMMDD-HHmmss")}.xlsx`,
       );
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xuất Excel thất bại",
-        description: extractAxiosErrorMessage(err),
+        description: extractQlsxMutationError(err),
       });
     } finally {
       setExporting(false);
@@ -334,7 +361,10 @@ export const DataErrorPage: React.FC = () => {
       dataIndex: "error_code_1",
       width: 100,
       align: "center",
-      render: (v: string | null) => v || "—",
+      render: (v: string | null, r) => {
+        if (!v) return "—";
+        return r.error_type_1 ? <Tooltip title={r.error_type_1}>{v}</Tooltip> : v;
+      },
     },
     {
       title: "Công đoạn PS 1",
@@ -347,7 +377,10 @@ export const DataErrorPage: React.FC = () => {
       dataIndex: "error_code_2",
       width: 100,
       align: "center",
-      render: (v: string | null) => v || "—",
+      render: (v: string | null, r) => {
+        if (!v) return "—";
+        return r.error_type_2 ? <Tooltip title={r.error_type_2}>{v}</Tooltip> : v;
+      },
     },
     {
       title: "Công đoạn PS 2",
@@ -360,7 +393,10 @@ export const DataErrorPage: React.FC = () => {
       dataIndex: "error_code_3",
       width: 100,
       align: "center",
-      render: (v: string | null) => v || "—",
+      render: (v: string | null, r) => {
+        if (!v) return "—";
+        return r.error_type_3 ? <Tooltip title={r.error_type_3}>{v}</Tooltip> : v;
+      },
     },
     {
       title: "Công đoạn PS 3",
@@ -375,33 +411,33 @@ export const DataErrorPage: React.FC = () => {
       align: "center",
       render: (v: unknown) => (v ? <Tag color="red">Hủy</Tag> : "—"),
     },
-    {
-      title: "Thao tác",
-      key: "actions",
-      width: 110,
-      align: "center",
-      fixed: "right",
-      render: (_, record) => (
-        <TableActionButtons
-          showView={false}
-          showEdit={canEdit}
-          showDelete={canDelete}
-          confirmTitle="Xoá bản ghi lỗi này?"
-          onEdit={() => {
-            setEditing(record);
-            setModalOpen(true);
-          }}
-          onDelete={() => handleDelete(record.id)}
-        />
-      ),
-    },
   ];
+
+  if (!canView) {
+    return (
+      <div className="vg-page-shell">
+        <PageHeader
+          title="Dữ liệu đầu vào lỗi"
+          subtitle="Quản lý phát sinh lỗi sản xuất theo công đoạn, quy đổi bộ → cái và hàng hủy"
+          icon={<AlertTriangle size={20} />}
+        />
+        <Card className="vg-card">
+          <Alert
+            type="warning"
+            showIcon
+            message="Bạn không có quyền xem dữ liệu lỗi sản xuất (DATA-ERRORS.VIEW)."
+          />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="vg-page-shell">
       <PageHeader
         title="Dữ liệu đầu vào lỗi"
         subtitle="Quản lý phát sinh lỗi sản xuất theo công đoạn, quy đổi bộ → cái và hàng hủy"
+        icon={<AlertTriangle size={20} />}
         actions={
           <Space wrap>
             <Button
@@ -534,21 +570,56 @@ export const DataErrorPage: React.FC = () => {
           loading={loading}
           columns={columns}
           dataSource={rows}
+          onRow={getRowProps}
           scroll={{ x: 2200 }}
           pagination={{
             current: page,
             pageSize,
             total,
             showSizeChanger: true,
-            pageSizeOptions: ["10", "20", "50", "100"],
+            pageSizeOptions: ["20", "50", "100", "200", "500"],
             showTotal: (t) => `Tổng ${t} bản ghi`,
             onChange: (nextPage, nextSize) => {
+              const resolvedPage = nextSize !== pageSize ? 1 : nextPage;
               setPageSize(nextSize);
-              fetchRows(nextPage, nextSize);
+              fetchRows(resolvedPage, nextSize);
             },
           }}
         />
       </Card>
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          ...(canEdit
+            ? [
+                {
+                  key: "edit",
+                  label: "Chỉnh sửa",
+                  icon: <EditOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => {
+                    setEditing(record);
+                    setModalOpen(true);
+                  },
+                },
+              ]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  key: "delete",
+                  label: "Xoá",
+                  icon: <DeleteOutlined />,
+                  danger: true,
+                  dividerBefore: canEdit,
+                  confirm: { title: "Xoá bản ghi lỗi này?" },
+                  onClick: () => handleDelete(record.id),
+                },
+              ]
+            : []),
+        ]}
+      />
 
       <DateErrorModal
         open={modalOpen}

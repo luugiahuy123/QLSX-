@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Checkbox, Form, Modal, Select, Spin, notification } from "antd";
+import { Checkbox, Form, Modal, Select, Spin } from "antd";
+import { showToast } from "@/utils/toast";
 import { roleService } from "@/services/roleService";
 import { moduleService } from "@/services/moduleService";
 import { permissionService } from "@/services/permissionService";
@@ -8,8 +9,8 @@ import { extractAxiosErrorMessage } from "@/utils/errors";
 
 interface PermissionAssignModalProps {
   open: boolean;
-  initialRoleId?: number | null;
-  initialModuleId?: number | null;
+  initialRoleId?: string | null;
+  initialModuleId?: string | null;
   onClose: () => void;
   onDone: () => void;
 }
@@ -23,12 +24,12 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
 }) => {
   const [roles, setRoles] = useState<Role[]>([]);
   const [modules, setModules] = useState<UserModule[]>([]);
-  const [roleId, setRoleId] = useState<number | undefined>();
-  const [moduleId, setModuleId] = useState<number | undefined>();
+  const [roleId, setRoleId] = useState<string | undefined>();
+  const [moduleId, setModuleId] = useState<string | undefined>();
   const [modulePermissions, setModulePermissions] = useState<PermissionItem[]>(
     [],
   );
-  const [selectedPermissionIds, setSelectedPermissionIds] = useState<number[]>(
+  const [selectedPermissionIds, setSelectedPermissionIds] = useState<string[]>(
     [],
   );
   const [loadingPerms, setLoadingPerms] = useState(false);
@@ -43,7 +44,7 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
       setRoles(Array.isArray(rRes.data) ? rRes.data : []);
       setModules(Array.isArray(mRes.data) ? mRes.data : []);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải vai trò / module",
         description: extractAxiosErrorMessage(err),
       });
@@ -85,8 +86,8 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
         const checked = allRp
           .filter(
             (rp) =>
-              Number(rp.role_id) === Number(roleId) &&
-              Number(rp.permission?.module_id) === Number(moduleId),
+              String(rp.role_id) === String(roleId) &&
+              String(rp.permission?.module_id ?? "") === String(moduleId),
           )
           .map((rp) => rp.permission_id);
         setModulePermissions(perms);
@@ -94,7 +95,7 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
       })
       .catch((err) => {
         if (!cancelled) {
-          notification.error({
+          showToast.error({
             message: "Không thể tải danh sách quyền",
             description: extractAxiosErrorMessage(err),
           });
@@ -111,7 +112,7 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
 
   const handleSave = async () => {
     if (!roleId || !moduleId) {
-      notification.warning({
+      showToast.warning({
         message: "Thiếu thông tin",
         description: "Vui lòng chọn đầy đủ Vai trò và Module.",
       });
@@ -120,15 +121,15 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
     setSaving(true);
     try {
       await permissionService.updateRolePermission(
-        Number(roleId),
-        Number(moduleId),
+        String(roleId),
+        String(moduleId),
         selectedPermissionIds,
       );
-      notification.success({ message: "Cập nhật phân quyền thành công" });
+      showToast.success({ message: "Cập nhật phân quyền thành công" });
       onDone();
       onClose();
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Cập nhật phân quyền thất bại",
         description: extractAxiosErrorMessage(err),
       });
@@ -189,7 +190,7 @@ export const PermissionAssignModal: React.FC<PermissionAssignModalProps> = ({
           ) : (
             <Checkbox.Group
               value={selectedPermissionIds}
-              onChange={(vals) => setSelectedPermissionIds(vals as number[])}
+              onChange={(vals) => setSelectedPermissionIds(vals.map((v) => String(v)))}
               options={modulePermissions.map((p) => ({
                 label:
                   p.action?.name ||

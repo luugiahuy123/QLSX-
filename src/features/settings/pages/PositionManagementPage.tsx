@@ -6,17 +6,26 @@ import {
   Modal,
   Space,
   Table,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { positionService } from "@/services/positionService";
 import type { Position } from "@/types/models";
 import { extractAxiosErrorMessage } from "@/utils/errors";
-import { TableActionButtons } from "@/components/common/TableActionButtons";
+import { TableContextMenu } from "@/components/common/TableContextMenu";
+import { useTableContextMenu } from "@/hooks/useTableContextMenu";
 
 export const PositionManagementPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
+  const { menuState, closeMenu, getRowProps } =
+    useTableContextMenu<Position>();
   const [submitting, setSubmitting] = useState(false);
   const [rows, setRows] = useState<Position[]>([]);
   const [search, setSearch] = useState("");
@@ -32,7 +41,7 @@ export const PositionManagementPage: React.FC = () => {
       const { data } = await positionService.list();
       setRows(Array.isArray(data) ? data : []);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải danh sách chức vụ",
         description: extractAxiosErrorMessage(err),
       });
@@ -71,7 +80,7 @@ export const PositionManagementPage: React.FC = () => {
       if (editing) {
         await positionService.update(editing.id, payload);
         await loadPositions();
-        notification.success({ message: "Cập nhật chức vụ thành công" });
+        showToast.success({ message: "Cập nhật chức vụ thành công" });
       } else {
         const { data } = await positionService.create(payload);
         const created = data?.position || data;
@@ -80,14 +89,14 @@ export const PositionManagementPage: React.FC = () => {
         } else {
           await loadPositions();
         }
-        notification.success({ message: "Thêm chức vụ thành công" });
+        showToast.success({ message: "Thêm chức vụ thành công" });
       }
       setModalOpen(false);
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
       }
-      notification.error({
+      showToast.error({
         message: "Lưu chức vụ thất bại",
         description: extractAxiosErrorMessage(err),
       });
@@ -100,9 +109,9 @@ export const PositionManagementPage: React.FC = () => {
     try {
       await positionService.remove(id);
       setRows((prev) => prev.filter((r) => r.id !== id));
-      notification.success({ message: "Đã xoá chức vụ" });
+      showToast.success({ message: "Đã xoá chức vụ" });
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Xoá chức vụ thất bại",
         description: extractAxiosErrorMessage(err),
       });
@@ -119,20 +128,6 @@ export const PositionManagementPage: React.FC = () => {
       render: (_, __, idx) => (currentPage - 1) * 10 + idx + 1,
     },
     { title: "Tên chức vụ", dataIndex: "name", width: 320 },
-    {
-      title: "Thao tác",
-      key: "action",
-      width: 110,
-      align: "center",
-      fixed: "right",
-      render: (_, record) => (
-        <TableActionButtons
-          confirmTitle="Xoá chức vụ này?"
-          onEdit={() => openEdit(record)}
-          onDelete={() => handleDelete(record.id)}
-        />
-      ),
-    },
   ];
 
   return (
@@ -172,6 +167,7 @@ export const PositionManagementPage: React.FC = () => {
         loading={loading}
         columns={columns}
         dataSource={filtered}
+        onRow={getRowProps}
         scroll={{ x: 600 }}
         pagination={{
           current: currentPage,
@@ -180,6 +176,28 @@ export const PositionManagementPage: React.FC = () => {
           showTotal: (t) => `Tổng ${t} chức vụ`,
           onChange: (p) => setCurrentPage(p),
         }}
+      />
+
+      <TableContextMenu
+        state={menuState}
+        onClose={closeMenu}
+        items={(record) => [
+          {
+            key: "edit",
+            label: "Chỉnh sửa",
+            icon: <EditOutlined style={{ color: "#0e6481" }} />,
+            onClick: () => openEdit(record),
+          },
+          {
+            key: "delete",
+            label: "Xoá",
+            icon: <DeleteOutlined />,
+            danger: true,
+            dividerBefore: true,
+            confirm: { title: "Xoá chức vụ này?" },
+            onClick: () => handleDelete(record.id),
+          },
+        ]}
       />
 
       <Modal

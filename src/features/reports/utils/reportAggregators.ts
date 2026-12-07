@@ -17,9 +17,9 @@ import {
 
 export interface ProductivityReportRow {
   key: string;
-  workshop_id: number;
+  workshop_id: string;
   workshop_name: string;
-  team_id: number;
+  team_id: string;
   team_name: string;
   item_code: string;
   total_qty_actual: number;
@@ -31,9 +31,9 @@ export interface ProductivityReportRow {
 
 export interface TeamTotalsRow {
   key: string;
-  workshop_id: number;
+  workshop_id: string;
   workshop_name: string;
-  team_id: number;
+  team_id: string;
   team_name: string;
   total_qty_actual: number;
   total_slsp_nang_suat: number;
@@ -45,9 +45,9 @@ export interface TeamTotalsRow {
 
 export interface TeamDailySummaryRow {
   key: string;
-  workshop_id: number;
+  workshop_id: string;
   workshop_name: string;
-  team_id: number;
+  team_id: string;
   team_name: string;
   team_label: string;
   data_days: number;
@@ -59,9 +59,9 @@ export interface TeamDailySummaryRow {
 
 export interface TeamLayoutSummaryRow {
   key: string;
-  workshop_id: number;
+  workshop_id: string;
   workshop_name: string;
-  team_id: number;
+  team_id: string;
   team_name: string;
   team_label: string;
   data_days: number;
@@ -82,8 +82,8 @@ export function buildDataDaysMap(
 ): Map<string, number> {
   const datesByWtt = new Map<string, Set<string>>();
   for (const e of entries) {
-    const wid = Number(e.workshop_id ?? 0);
-    const tid = Number(e.team_id ?? 0);
+    const wid = String(e.workshop_id ?? "");
+    const tid = String(e.team_id ?? "");
     const rawDate =
       e.work_date ??
       e.working_date ??
@@ -114,13 +114,13 @@ export function groupProductivityByWTT(
   stdCoeffMap: Map<string, number>,
   layoutRatioMap: Map<string, number>,
 ): ProductivityReportRow[] {
-  const wsMap = new Map(workshops.map((w) => [Number(w.id), w.name]));
-  const tmMap = new Map(teams.map((t) => [Number(t.id), t.name]));
+  const wsMap = new Map(workshops.map((w) => [String(w.id), w.name]));
+  const tmMap = new Map(teams.map((t) => [String(t.id), t.name]));
 
   interface Acc {
-    workshop_id: number;
+    workshop_id: string;
     workshop_name: string;
-    team_id: number;
+    team_id: string;
     team_name: string;
     item_code: string;
     total_qty_actual: number;
@@ -134,8 +134,8 @@ export function groupProductivityByWTT(
 
   for (const e of entries) {
     if (!e.item_code) continue;
-    const wid = Number(e.workshop_id ?? 0);
-    const tid = Number(e.team_id ?? 0);
+    const wid = String(e.workshop_id ?? "");
+    const tid = String(e.team_id ?? "");
     const key = `${wid}::${tid}::${e.item_code}`;
 
     if (!accMap.has(key)) {
@@ -235,11 +235,11 @@ export function buildTeamTotalsRows(
 export function buildTeamDailyRows(
   teamTotals: TeamTotalsRow[],
   dataDaysMap: Map<string, number>,
-  stdDailyMap: Map<number, number | null>,
+  stdDailyMap: Map<string, number | null>,
 ): TeamDailySummaryRow[] {
   return teamTotals.map((t) => {
     const dataDays = dataDaysMap.get(t.key) ?? 0;
-    const nsNgay = stdDailyMap.get(Number(t.team_id)) ?? null;
+    const nsNgay = stdDailyMap.get(String(t.team_id)) ?? null;
     const nsKhoang =
       nsNgay != null && Number.isFinite(nsNgay) && dataDays > 0
         ? Number(nsNgay) * dataDays
@@ -267,11 +267,11 @@ export function buildTeamDailyRows(
 export function buildTeamLayoutRows(
   teamTotals: TeamTotalsRow[],
   dataDaysMap: Map<string, number>,
-  stdLayoutMap: Map<number, number | null>,
+  stdLayoutMap: Map<string, number | null>,
 ): TeamLayoutSummaryRow[] {
   return teamTotals.map((t) => {
     const dataDays = dataDaysMap.get(t.key) ?? 0;
-    const nsLayout = stdLayoutMap.get(Number(t.team_id)) ?? null;
+    const nsLayout = stdLayoutMap.get(String(t.team_id)) ?? null;
     const nsKhoang =
       nsLayout != null && Number.isFinite(nsLayout) && dataDays > 0
         ? Number(nsLayout) * dataDays
@@ -303,12 +303,12 @@ export function computeTeamRateRows(
   entries: ProductivityEntry[],
   teams: Team[],
 ) {
-  const teamNameMap = new Map(teams.map((t) => [Number(t.id), t.name]));
-  const actualByTeam = new Map<number, number>();
-  const errByTeam = new Map<number, number>();
+  const teamNameMap = new Map(teams.map((t) => [String(t.id), t.name]));
+  const actualByTeam = new Map<string, number>();
+  const errByTeam = new Map<string, number>();
 
   for (const e of entries) {
-    const tid = Number(e.team_id ?? 0);
+    const tid = String(e.team_id ?? "").trim();
     if (!tid) continue;
     if (!teamNameMap.has(tid) && e.team?.name) {
       teamNameMap.set(tid, e.team.name);
@@ -318,7 +318,7 @@ export function computeTeamRateRows(
   }
 
   for (const r of errors) {
-    const tid = Number(r.team_id ?? 0);
+    const tid = String(r.team_id ?? "").trim();
     if (!tid) continue;
     if (!teamNameMap.has(tid) && r.team?.name) {
       teamNameMap.set(tid, r.team.name);
@@ -327,13 +327,13 @@ export function computeTeamRateRows(
     errByTeam.set(tid, (errByTeam.get(tid) ?? 0) + qty);
   }
 
-  const allTeamIds = new Set<number>([
+  const allTeamIds = new Set<string>([
     ...actualByTeam.keys(),
     ...errByTeam.keys(),
   ]);
 
   const rows: Array<{
-    team_id: number;
+    team_id: string;
     name: string;
     actual: number;
     errors: number;
@@ -363,8 +363,8 @@ export function aggregateStageErrorRate(
   entries: ProductivityEntry[],
   stages: Stage[],
   options: {
-    teamId?: number;
-    stageIds?: number[];
+    teamId?: string;
+    stageIds?: string[];
     percentDigits?: number;
   } = {},
 ) {
@@ -392,16 +392,16 @@ export function aggregateStageErrorRate(
 
   let denominatorActual = 0;
   for (const e of entries) {
-    if (teamId !== undefined && Number(e.team_id) !== Number(teamId)) continue;
+    if (teamId !== undefined && String(e.team_id) !== String(teamId)) continue;
     const qty = getActualQty(e as unknown as Record<string, unknown>);
     if (qty > 0) denominatorActual += qty;
   }
 
   const stageSum = new Map<string, number>();
-  const issues: Array<{ rowId: number; type: string; detail: string }> = [];
+  const issues: Array<{ rowId: string; type: string; detail: string }> = [];
 
   for (const row of errors) {
-    if (teamId !== undefined && Number(row.team_id) !== Number(teamId)) {
+    if (teamId !== undefined && String(row.team_id) !== String(teamId)) {
       continue;
     }
     const qty = getErrorQty(row as unknown as Record<string, unknown>);
@@ -509,11 +509,11 @@ export function aggregateTeamErrorCodeBar(
     sortBy = "rate",
     percentDigits = 2,
   } = options;
-  const teamNameMap = new Map(teams.map((t) => [Number(t.id), t.name]));
+  const teamNameMap = new Map(teams.map((t) => [String(t.id), t.name]));
 
-  const actualByTeam = new Map<number, number>();
+  const actualByTeam = new Map<string, number>();
   for (const e of entries) {
-    const tid = Number(e.team_id ?? 0);
+    const tid = String(e.team_id ?? "").trim();
     if (!tid) continue;
     if (!teamNameMap.has(tid) && e.team?.name) teamNameMap.set(tid, e.team.name);
     const qty = getActualQty(e as unknown as Record<string, unknown>);
@@ -521,16 +521,16 @@ export function aggregateTeamErrorCodeBar(
   }
 
   interface TeamAcc {
-    team_id: number;
+    team_id: string;
     team_name: string;
     totalErrors: number;
     actual: number;
     perType: Map<string, number>;
   }
-  const teamAccMap = new Map<number, TeamAcc>();
+  const teamAccMap = new Map<string, TeamAcc>();
 
   for (const r of errors) {
-    const tid = Number(r.team_id ?? 0);
+    const tid = String(r.team_id ?? "").trim();
     if (!tid) continue;
     const qty = getErrorQty(r as unknown as Record<string, unknown>);
     if (qty <= 0) continue;
@@ -623,23 +623,23 @@ export function aggregateTeamCancelledOrders(
   const { topN = 12, percentDigits = 2 } = options;
   const isTrue = (v: unknown) => v === true || v === 1 || v === "true";
 
-  const teamNameMap = new Map(teams.map((t) => [Number(t.id), t.name]));
-  const actualByTeam = new Map<number, number>();
+  const teamNameMap = new Map(teams.map((t) => [String(t.id), t.name]));
+  const actualByTeam = new Map<string, number>();
 
   for (const p of entries) {
-    const tid = Number(p.team_id ?? 0);
+    const tid = String(p.team_id ?? "").trim();
     if (!tid) continue;
     if (!teamNameMap.has(tid) && p.team?.name) teamNameMap.set(tid, p.team.name);
     const qty = getActualQty(p as unknown as Record<string, unknown>);
     if (qty > 0) actualByTeam.set(tid, (actualByTeam.get(tid) ?? 0) + qty);
   }
 
-  const scrapQtyByTeam = new Map<number, number>();
-  const distinctKeyByTeam = new Map<number, Set<string>>();
+  const scrapQtyByTeam = new Map<string, number>();
+  const distinctKeyByTeam = new Map<string, Set<string>>();
 
   for (const r of errors) {
     if (!isTrue(r.is_scrapped)) continue;
-    const tid = Number(r.team_id ?? 0);
+    const tid = String(r.team_id ?? "").trim();
     if (!tid) continue;
     if (!teamNameMap.has(tid) && r.team?.name) teamNameMap.set(tid, r.team.name);
 
@@ -654,14 +654,14 @@ export function aggregateTeamCancelledOrders(
       .add(`${String(r.order_no ?? "").trim()}__${String(r.item_code ?? "").trim()}`);
   }
 
-  const allTeamIds = new Set<number>([
+  const allTeamIds = new Set<string>([
     ...actualByTeam.keys(),
     ...scrapQtyByTeam.keys(),
     ...distinctKeyByTeam.keys(),
   ]);
 
   const rows: Array<{
-    team_id: number;
+    team_id: string;
     name: string;
     scrap: number;
     actual: number;
@@ -688,7 +688,7 @@ export function aggregateTeamCancelledOrders(
 }
 
 export interface ItemErrorRateTeamBreakdown {
-  team_id: number;
+  team_id: string;
   team_name: string;
   qty: number;
   pct: number;
@@ -727,10 +727,10 @@ export function aggregateItemErrorRates(
   entries: ProductivityEntry[],
   stages: Stage[],
   teams: Team[],
-  options: { teamId?: number; stageIds?: number[] } = {},
+  options: { teamId?: string; stageIds?: string[] } = {},
 ): ItemErrorRateRow[] {
   const { teamId, stageIds = [] } = options;
-  const teamNameMap = new Map(teams.map((t) => [Number(t.id), t.name]));
+  const teamNameMap = new Map(teams.map((t) => [String(t.id), t.name]));
   const selectedStagesMeta = stages.filter((s) => stageIds.includes(s.id));
   const norm = (s: unknown) => String(s ?? "").trim().toLowerCase();
 
@@ -752,7 +752,7 @@ export function aggregateItemErrorRates(
 
   const actualByItem = new Map<string, number>();
   for (const e of entries) {
-    if (teamId !== undefined && Number(e.team_id) !== Number(teamId)) continue;
+    if (teamId !== undefined && String(e.team_id) !== String(teamId)) continue;
     const item = pickItemCode(e as unknown as Record<string, unknown>);
     if (!item) continue;
     const qty = getActualQty(e as unknown as Record<string, unknown>);
@@ -760,17 +760,17 @@ export function aggregateItemErrorRates(
   }
 
   const errByItem = new Map<string, number>();
-  const byItemTeam = new Map<string, Map<number, number>>();
+  const byItemTeam = new Map<string, Map<string, number>>();
   const byItemPair = new Map<string, Map<string, number>>();
 
   for (const r of errors) {
-    if (teamId !== undefined && Number(r.team_id) !== Number(teamId)) continue;
+    if (teamId !== undefined && String(r.team_id) !== String(teamId)) continue;
     const item = pickItemCode(r as unknown as Record<string, unknown>);
     if (!item) continue;
     const qty = getErrorQty(r as unknown as Record<string, unknown>);
     if (qty <= 0) continue;
 
-    const tid = Number(r.team_id ?? 0);
+    const tid = String(r.team_id ?? "").trim();
     if (tid && !teamNameMap.has(tid) && r.team?.name) {
       teamNameMap.set(tid, r.team.name);
     }

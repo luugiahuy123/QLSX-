@@ -22,11 +22,8 @@ const SettingsLayout = lazy(
 const UserManagementPage = lazy(
   () => import("@/features/settings/pages/UserManagementPage"),
 );
-const DepartmentManagementPage = lazy(
-  () => import("@/features/settings/pages/DepartmentManagementPage"),
-);
-const PositionManagementPage = lazy(
-  () => import("@/features/settings/pages/PositionManagementPage"),
+const MenuPermissionCatalogPage = lazy(
+  () => import("@/features/settings/pages/MenuPermissionCatalogPage"),
 );
 const RoleManagementPage = lazy(
   () => import("@/features/settings/pages/RoleManagementPage"),
@@ -122,31 +119,23 @@ export const router = createBrowserRouter([
                   {
                     path: "user",
                     element: (
-                      <PageTitle title="Quản lý người dùng">
+                      <PageTitle title="Người dùng QLSX">
                         <UserManagementPage />
                       </PageTitle>
                     ),
                   },
                   {
-                    path: "departments",
+                    path: "menus",
                     element: (
-                      <PageTitle title="Phòng ban">
-                        <DepartmentManagementPage />
-                      </PageTitle>
-                    ),
-                  },
-                  {
-                    path: "positions",
-                    element: (
-                      <PageTitle title="Chức vụ">
-                        <PositionManagementPage />
+                      <PageTitle title="Chức năng & Hành động">
+                        <MenuPermissionCatalogPage />
                       </PageTitle>
                     ),
                   },
                   {
                     path: "roles",
                     element: (
-                      <PageTitle title="Chức năng">
+                      <PageTitle title="Quản lý vai trò">
                         <RoleManagementPage />
                       </PageTitle>
                     ),
@@ -154,7 +143,7 @@ export const router = createBrowserRouter([
                   {
                     path: "access-control",
                     element: (
-                      <PageTitle title="Vai trò & Phân quyền">
+                      <PageTitle title="Phân quyền vai trò">
                         <AccessControlPage />
                       </PageTitle>
                     ),
@@ -162,10 +151,18 @@ export const router = createBrowserRouter([
                   {
                     path: "user-roles",
                     element: (
-                      <PageTitle title="Gán vai trò cho người dùng">
+                      <PageTitle title="Gán vai trò người dùng">
                         <UserRolePage />
                       </PageTitle>
                     ),
+                  },
+                  {
+                    path: "departments",
+                    element: <Navigate to="/settings/user" replace />,
+                  },
+                  {
+                    path: "positions",
+                    element: <Navigate to="/settings/user" replace />,
                   },
                 ],
               },

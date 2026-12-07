@@ -7,10 +7,10 @@ import {
   Select,
   Space,
   Spin,
-  message,
-  notification,
 } from "antd";
+import { showToast } from "@/utils/toast";
 import { SearchOutlined } from "@ant-design/icons";
+import { PieChart as PieChartIcon } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
@@ -49,7 +49,7 @@ export const LayoutErrorReportPage: React.FC = () => {
   const [stages, setStages] = useState<Stage[]>([]);
   const [errorCodes, setErrorCodes] = useState<ErrorCode[]>([]);
 
-  const [workshopId, setWorkshopId] = useState<number | undefined>();
+  const [workshopId, setWorkshopId] = useState<string | undefined>();
   const [dateFrom, setDateFrom] = useState<Dayjs | null>(() =>
     dayjs().startOf("month"),
   );
@@ -86,24 +86,24 @@ export const LayoutErrorReportPage: React.FC = () => {
 
   const scopedTeams = useMemo(() => {
     if (workshopId === undefined) return teams;
-    return teams.filter((t) => Number(t.workshop_id) === Number(workshopId));
+    return teams.filter((t) => String(t.workshop_id) === String(workshopId));
   }, [teams, workshopId]);
 
   const runReport = useCallback(async () => {
     if (!workshopId) {
-      message.warning("Vui lòng chọn Xưởng.");
+      showToast.warning("Vui lòng chọn Xưởng.");
       return;
     }
     if (!dateFrom || !dateTo) {
-      message.warning("Vui lòng chọn Từ ngày và Đến ngày.");
+      showToast.warning("Vui lòng chọn Từ ngày và Đến ngày.");
       return;
     }
     if (dateFrom.isAfter(dateTo, "day")) {
-      message.warning("Từ ngày không được lớn hơn Đến ngày.");
+      showToast.warning("Từ ngày không được lớn hơn Đến ngày.");
       return;
     }
     if (selectedCharts.length === 0) {
-      message.warning("Vui lòng chọn ít nhất một biểu đồ hiển thị.");
+      showToast.warning("Vui lòng chọn ít nhất một biểu đồ hiển thị.");
       return;
     }
 
@@ -127,7 +127,7 @@ export const LayoutErrorReportPage: React.FC = () => {
       setRawErrors(errRows);
       setActualEntries(prodRows);
     } catch (err) {
-      notification.error({
+      showToast.error({
         message: "Không thể tải báo cáo thống kê lỗi",
         description: extractAxiosErrorMessage(err),
       });
@@ -146,6 +146,7 @@ export const LayoutErrorReportPage: React.FC = () => {
       <PageHeader
         title="Báo cáo thống kê lỗi (Layout)"
         subtitle="Phân tích tỷ lệ lỗi theo công đoạn, dạng lỗi, tổ, hàng hủy và chi tiết theo mã hàng"
+        icon={<PieChartIcon size={20} />}
       />
 
       <Card className="vg-card" size="small">

@@ -1,12 +1,12 @@
 export interface UserModule {
-  id: number;
+  id: string;
   name: string;
   code: string;
   description?: string;
 }
 
 export interface Role {
-  id: number;
+  id: string;
   name: string;
   code: string;
 }
@@ -52,70 +52,82 @@ export interface UserModuleWithRoles extends UserModule {
 }
 
 export interface ActionItem {
-  id: number;
+  id: string;
   name: string;
   code: string;
 }
 
 export interface PermissionItem {
-  id: number;
-  module_id: number;
-  action_id: number;
+  id: string;
+  module_id: string;
+  action_id: string;
   code?: string;
   module?: UserModule;
   action?: ActionItem;
 }
 
 export interface RolePermissionRecord {
-  id: number;
-  role_id: number;
-  permission_id: number;
+  id: string;
+  role_id: string;
+  permission_id: string;
   role?: Role;
   permission?: PermissionItem;
 }
 
 export interface UserRoleRecord {
-  id: number;
+  id: string;
   user_id: number;
-  role_id: number;
-  module_id: number | null;
+  role_id: string;
+  module_id: string | null;
 }
 
 export interface Workshop {
-  id: number;
+  id: string;
   name: string;
   code: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  is_active?: boolean;
 }
 
 export interface Team {
-  id: number;
+  id: string;
   name: string;
   code: string;
-  workshop_id: number;
+  workshop_id: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  is_active?: boolean;
   workshop?: Workshop | null;
 }
 
 export interface Stage {
-  id: number;
+  id: string;
   name: string;
   code: string;
   abbr?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface ErrorCode {
-  id: number;
+  id: string;
   code: string;
   name: string;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface StandardCoefficient {
-  id: number;
+  id: string;
   item_code: string;
   coefficient: number | string;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface LayoutCoefficient {
-  id: number;
+  id: string;
   item_code: string;
   bundle?: string | number | null;
   L?: number | string | null;
@@ -123,64 +135,87 @@ export interface LayoutCoefficient {
   H?: number | string | null;
   coefficient?: number | string | null;
   layout_ratio?: number | string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface StandardDailyProductivity {
-  team_id: number;
-  std_qty: number | null;
+  id?: string;
+  team_id: string;
+  std_qty: string | number | null;
   updated_by?: string | null;
+  updated_by_user_id?: number | null;
+  created_at?: string | null;
   updated_at?: string | null;
   team?: Team | null;
 }
 
 export interface LayoutStandardProductivity {
-  team_id: number;
-  layout_std_qty: number | null;
+  id?: string;
+  team_id: string;
+  layout_std_qty: string | number | null;
   updated_by?: string | null;
+  updated_by_user_id?: number | null;
+  created_at?: string | null;
   updated_at?: string | null;
   team?: Team | null;
 }
 
 export interface StandardProductArea {
-  id: number;
-  standard_area: number;
-  is_selected: boolean | number;
+  id: string;
+  standard_area: string | number | null;
+  is_selected: boolean;
   updated_by?: string | null;
+  updated_by_user_id?: number | null;
+  created_at?: string | null;
   updated_at?: string | null;
 }
 
+export interface ProductivityCalculationInfo {
+  standard_coefficient?: number | null;
+  layout_ratio?: number | null;
+  layout_key11?: string | null;
+  qty_standard_product_calculated?: number | null;
+  qty_layout_output_calculated?: number | null;
+  missing_standard?: boolean;
+  missing_layout?: boolean;
+}
+
 export interface ProductivityEntry {
-  id: number;
+  id: string;
   production_date: string;
   work_date?: string;
   working_date?: string;
   entry_date?: string;
   report_date?: string;
   date?: string;
-  workshop_id: number;
-  team_id: number;
+  workshop_id: string;
+  team_id: string;
   order_no: string;
   item_code: string;
   qty_actual: number;
-  qty_actual_converted?: number | null;
-  qty_standard_product?: number | null;
-  qty_standard_output?: number | null;
-  qty_layout_output?: number | null;
+  qty_actual_converted?: string | number | null;
+  qty_standard_product?: string | number | null;
+  qty_standard_output?: string | number | null;
+  qty_layout_output?: string | number | null;
   created_by_name?: string | null;
+  created_by_user_id?: number | null;
   created_at?: string | null;
+  updated_at?: string | null;
+  calculation?: ProductivityCalculationInfo | null;
   workshop?: Workshop | null;
   team?: Team | null;
 }
 
 export interface DataErrorRecord {
-  id: number;
+  id: string;
   production_date: string;
-  workshop_id: number;
-  team_id: number;
+  workshop_id: string;
+  team_id: string;
   order_no: string;
   item_code: string;
   error_qty: number;
-  error_qty_converted?: number | null;
+  error_qty_converted?: string | number | null;
   error_code_1?: string | null;
   error_stage_1?: string | null;
   error_type_1?: string | null;
@@ -192,6 +227,7 @@ export interface DataErrorRecord {
   error_type_3?: string | null;
   is_scrapped?: boolean | number;
   created_at?: string | null;
+  updated_at?: string | null;
   workshop?: Workshop | null;
   team?: Team | null;
 }

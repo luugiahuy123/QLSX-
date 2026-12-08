@@ -4,7 +4,7 @@
 > 1. Khi nhận yêu cầu mới, luôn dùng `rg`/`grep` tìm trong `CODEBASE_MAP.md` (không `read_file` nguyên file map) để lấy ngay đường dẫn file, tổng số dòng và vị trí `#L...`.
 > 2. **Đọc theo vùng mục tiêu**: File `<= 300L` đọc trọn 1 lần; file lớn hơn đọc cửa sổ **150-300 dòng** quanh `#L...` (chỉ mở rộng tới `800L` khi cần nắm trọn luồng) và gọi `read_file` song song (batch parallel).
 
-## Chỉ mục `src/__tests__/` (22 files)
+## Chỉ mục `src/__tests__/` (23 files)
 - `src/__tests__/authStore.test.ts` (207L)
 - `src/__tests__/dataErrorService.test.ts` (191L)
 - `src/__tests__/errorReportService.test.ts` (145L)
@@ -13,6 +13,7 @@
 - `src/__tests__/itemRuleHelper.test.ts` (34L)
 - `src/__tests__/layoutCoefficientService.test.ts` (105L)
 - `src/__tests__/layoutRatioHelper.test.ts` (58L)
+- `src/__tests__/permissionLabels.test.ts` (199L)
 - `src/__tests__/productivityCalc.test.ts` (44L)
 - `src/__tests__/productivityEntryService.test.ts` (213L)
 - `src/__tests__/productivityReportService.test.ts` (151L)
@@ -71,9 +72,6 @@
 - `src/features/data-error/pages/DataErrorPage.tsx` (595L) — Symbols: formatDate (#L48), formatNumber (#L55), DataErrorPage (#L61), buildFilterParams (#L113), handleSearch (#L198), handleReset (#L202), handleDelete (#L212), handleRecalculate (#L225)
 - `src/features/data-error/utils/bundleConversion.ts` (56L) — Symbols: BUNDLE_PIECE_COUNT_MAP (#L1), extractBundleCode (#L26), calculateErrorQtyConverted (#L37), cleanTextKey (#L50)
 
-### 📂 `src/features/home` (1 files)
-- `src/features/home/pages/HomePage.tsx` (1049L) — Symbols: isForbiddenError (#L110), HomePage (#L114), loadDashboardData (#L222)
-
 ### 📂 `src/features/productivity` (5 files)
 - `src/features/productivity/components/ImportExcelModal.tsx` (539L) — Symbols: slugHeader (#L39), parseProductionDate (#L49), ImportExcelModal (#L83), handleFile (#L119), handleConfirmImport (#L263)
 - `src/features/productivity/components/ProductivityIssuesPanel.tsx` (138L) — Symbols: ProductivityIssueRow (#L6), ProductivityIssuesPanel (#L37)
@@ -82,7 +80,7 @@
 - `src/features/productivity/utils/productivityCalc.ts` (44L) — Symbols: toCode (#L1), toLayoutKey (#L6), toIntOrNull (#L8), computeStandardQty (#L14), computeLayoutQtyRounded (#L24)
 
 ### 📂 `src/features/profile` (1 files)
-- `src/features/profile/pages/ProfilePage.tsx` (563L) — Symbols: InfoTile (#L44), ProfilePage (#L105), handleRefreshSession (#L188)
+- `src/features/profile/pages/ProfilePage.tsx` (630L) — Symbols: InfoTile (#L52), ProfilePage (#L113), handleRefreshSession (#L220)
 
 ### 📂 `src/features/reports` (11 files)
 - `src/features/reports/components/ItemErrorRateTable.tsx` (365L) — Symbols: ItemErrorRateTable (#L42)
@@ -151,11 +149,12 @@
 - `src/types/models.ts` (248L) — Symbols: UserModule (#L1), Role (#L8), Department (#L14), Position (#L21), User (#L26), UserModuleWithRoles (#L50), ActionItem (#L54), PermissionItem (#L60), RolePermissionRecord (#L69), UserRoleRecord (#L77), Workshop (#L84), Team (#L93)
 - `src/types/rbac.ts` (114L) — Symbols: RbacModuleDto (#L1), RbacModulePayload (#L11), RbacActionDto (#L16), RbacPermissionDto (#L23), RbacPermissionCreatePayload (#L38), RbacRoleDto (#L43), RbacRolePayload (#L53), RbacRolePermissionDto (#L58), RbacUpdateRoleModulePermissionsPayload (#L72), RbacUserDto (#L76), RbacUserRoleDto (#L85), RbacUserRoleFilter (#L102)
 
-## Chỉ mục `src/utils/` (8 files)
+## Chỉ mục `src/utils/` (9 files)
 - `src/utils/errors.ts` (135L) — Symbols: extractMessageFromErrorPayload (#L21), formatRateLimitMessage (#L36), extractAxiosErrorMessage (#L49), extractQlsxMutationError (#L74), readBlobAsText (#L95), extractBlobAxiosErrorMessage (#L107)
 - `src/utils/fileDownload.ts` (77L) — Symbols: sanitizeFilename (#L1), getContentDispositionHeader (#L7), extractFilenameFromContentDisposition (#L28), triggerBlobDownload (#L64)
 - `src/utils/itemRuleHelper.ts` (60L) — Symbols: ItemRuleValidationResult (#L1), validateItemCodeRule (#L16), isRulePresent (#L57)
 - `src/utils/layoutRatioHelper.ts` (189L) — Symbols: buildCoeffMap (#L3), getBasePrefixByHyphens (#L18), parseByPos10_11 (#L26), findAvailableZeroCodes (#L52), selectByRule (#L69), computeLayoutQtyVerboseByPos (#L136)
+- `src/utils/permissionLabels.ts` (404L) — Symbols: MODULE_LABELS (#L4), ACTION_LABELS (#L20), MODULE_ORDER (#L30), ACTION_ORDER (#L46), ROLE_ORDER (#L56), getActionTagColor (#L82), PermissionActionItem (#L86), GroupedPermissionModule (#L92), findPermissionMeta (#L98), findMenuModuleName (#L123), formatPermissionLabel (#L143), groupPermissionsByModule (#L183)
 - `src/utils/redirect.ts` (25L) — Symbols: hasControlChars (#L1), sanitizeRedirectPath (#L11)
 - `src/utils/requestLimits.ts` (49L) — Symbols: MAX_REPORT_DATE_RANGE_DAYS (#L3), MAX_BULK_INSERT_BATCH_SIZE (#L4), MAX_PAGE_SIZE (#L5), MAX_SEARCH_PARAM_LENGTH (#L6), MAX_IMPORT_FILE_SIZE_BYTES (#L7), validateImportFileSize (#L9), validateDateRangeLimit (#L20), chunkArray (#L37)
 - `src/utils/storage.ts` (52L) — Symbols: resolveExplicitUrl (#L9), resolveStoragePath (#L19), resolveHrAvatarUrl (#L38)

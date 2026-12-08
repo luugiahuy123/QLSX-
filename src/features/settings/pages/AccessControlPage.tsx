@@ -42,6 +42,8 @@ const { Text } = Typography;
 const ALL_OPTION_VALUE = "__ALL__";
 
 const CRUD_ACTIONS = ["view", "create", "update", "delete"];
+const REPORT_ACTIONS = ["view", "export_excel"];
+const VIEW_ONLY = ["view"];
 
 const QUICK_GRANT_PRESETS: Array<{
   roleCode: string;
@@ -51,17 +53,34 @@ const QUICK_GRANT_PRESETS: Array<{
   { roleCode: "M-MALOI", moduleCode: "error-codes", actions: CRUD_ACTIONS },
   { roleCode: "M-XUONG", moduleCode: "workshops", actions: CRUD_ACTIONS },
   { roleCode: "M-TO", moduleCode: "teams", actions: CRUD_ACTIONS },
+  { roleCode: "M-TO", moduleCode: "workshops", actions: VIEW_ONLY },
   { roleCode: "M-CONGDOAN", moduleCode: "stages", actions: CRUD_ACTIONS },
   { roleCode: "M-HESOCHUAN", moduleCode: "standard-coefficients", actions: CRUD_ACTIONS },
   { roleCode: "M-HESOLAYOUT", moduleCode: "layout-coefficients", actions: CRUD_ACTIONS },
+  { roleCode: "M-HESOLAYOUT", moduleCode: "standard-product-areas", actions: VIEW_ONLY },
   { roleCode: "M-NSTN", moduleCode: "standard-daily-productivities", actions: CRUD_ACTIONS },
+  { roleCode: "M-NSTN", moduleCode: "teams", actions: VIEW_ONLY },
   { roleCode: "M-NSCTLAYOUT", moduleCode: "layout-standard-productivities", actions: CRUD_ACTIONS },
+  { roleCode: "M-NSCTLAYOUT", moduleCode: "teams", actions: VIEW_ONLY },
   { roleCode: "M-DIENTICHCHUAN", moduleCode: "standard-product-areas", actions: CRUD_ACTIONS },
   { roleCode: "M-DLNS", moduleCode: "productivity-entries", actions: CRUD_ACTIONS },
+  { roleCode: "M-DLNS", moduleCode: "workshops", actions: VIEW_ONLY },
+  { roleCode: "M-DLNS", moduleCode: "teams", actions: VIEW_ONLY },
   { roleCode: "M-ERROR", moduleCode: "data-errors", actions: CRUD_ACTIONS },
-  { roleCode: "M-BCNS", moduleCode: "productivity-reports", actions: "ALL" },
-  { roleCode: "M-TKL", moduleCode: "data-errors", actions: ["view"] },
-  { roleCode: "M-TKL", moduleCode: "productivity-entries", actions: ["view"] },
+  { roleCode: "M-ERROR", moduleCode: "workshops", actions: VIEW_ONLY },
+  { roleCode: "M-ERROR", moduleCode: "teams", actions: VIEW_ONLY },
+  { roleCode: "M-ERROR", moduleCode: "stages", actions: VIEW_ONLY },
+  { roleCode: "M-ERROR", moduleCode: "error-codes", actions: VIEW_ONLY },
+  { roleCode: "M-BCNS", moduleCode: "productivity-reports", actions: REPORT_ACTIONS },
+  { roleCode: "M-BCNS", moduleCode: "workshops", actions: VIEW_ONLY },
+  { roleCode: "M-BCNS", moduleCode: "teams", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "error-reports", actions: REPORT_ACTIONS },
+  { roleCode: "M-TKL", moduleCode: "data-errors", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "productivity-entries", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "workshops", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "teams", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "stages", actions: VIEW_ONLY },
+  { roleCode: "M-TKL", moduleCode: "error-codes", actions: VIEW_ONLY },
 ];
 
 interface SummaryRow {

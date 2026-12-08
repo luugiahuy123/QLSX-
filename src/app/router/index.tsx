@@ -3,6 +3,7 @@ import { Navigate, createBrowserRouter } from "react-router-dom";
 import { MainLayout } from "@/layouts/MainLayout";
 import { PageTitle } from "./PageTitle";
 import {
+  DefaultLandingRedirect,
   ForcePasswordGuard,
   GuestOnly,
   RequireAdmin,
@@ -13,7 +14,6 @@ const LoginPage = lazy(() => import("@/features/auth/pages/LoginPage"));
 const ChangePasswordFirstTimePage = lazy(
   () => import("@/features/auth/pages/ChangePasswordFirstTimePage"),
 );
-const HomePage = lazy(() => import("@/features/home/pages/HomePage"));
 const ProfilePage = lazy(() => import("@/features/profile/pages/ProfilePage"));
 
 const SettingsLayout = lazy(
@@ -87,11 +87,7 @@ export const router = createBrowserRouter([
         children: [
           {
             index: true,
-            element: (
-              <PageTitle title="Trang chủ">
-                <HomePage />
-              </PageTitle>
-            ),
+            element: <DefaultLandingRedirect />,
           },
           {
             path: "profile",
@@ -173,7 +169,7 @@ export const router = createBrowserRouter([
             children: [
               {
                 index: true,
-                element: <Navigate to="/san-xuat/danh-muc" replace />,
+                element: <DefaultLandingRedirect />,
               },
               {
                 path: "danh-muc",

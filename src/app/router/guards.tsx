@@ -106,3 +106,41 @@ export const RequireAdmin: React.FC = () => {
 
   return <Outlet />;
 };
+
+export const DANH_MUC_VIEW_PERMS = [
+  "error-codes.view",
+  "workshops.view",
+  "teams.view",
+  "stages.view",
+  "standard-coefficients.view",
+  "layout-coefficients.view",
+  "standard-daily-productivities.view",
+  "layout-standard-productivities.view",
+  "standard-product-areas.view",
+];
+
+export const DefaultLandingRedirect: React.FC = () => {
+  const isAdmin = useAuthStore((s) => s.isAdmin());
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  useAuthStore((s) => s.authorization);
+
+  let target = "/profile";
+  if (isAdmin || DANH_MUC_VIEW_PERMS.some((p) => hasPermission(p))) {
+    target = "/san-xuat/danh-muc";
+  } else if (hasPermission("productivity-entries.view")) {
+    target = "/san-xuat/nang-suat";
+  } else if (hasPermission("data-errors.view")) {
+    target = "/san-xuat/dau-vao-loi";
+  } else if (hasPermission("productivity-reports.view")) {
+    target = "/san-xuat/bao-cao-nang-suat";
+  } else if (
+    hasPermission("data-errors.view") &&
+    hasPermission("productivity-entries.view")
+  ) {
+    target = "/san-xuat/bao-cao-layout";
+  } else if (isAdmin) {
+    target = "/settings/user";
+  }
+
+  return <Navigate to={target} replace />;
+};

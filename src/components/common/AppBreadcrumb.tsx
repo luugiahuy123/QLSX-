@@ -3,7 +3,6 @@ import { Breadcrumb } from "antd";
 import { Link, useLocation } from "react-router-dom";
 
 const ROUTE_TITLES: Record<string, string> = {
-  "/": "Trang chủ",
   "/profile": "Thông tin cá nhân",
   "/settings": "Quản trị phân quyền",
   "/settings/user": "Nhân viên QLSX",
@@ -23,11 +22,7 @@ export const AppBreadcrumb: React.FC = () => {
   const { pathname } = useLocation();
   const segments = pathname.split("/").filter(Boolean);
 
-  const items: Array<{ title: React.ReactNode }> = [
-    {
-      title: <Link to="/">Trang chủ</Link>,
-    },
-  ];
+  const items: Array<{ title: React.ReactNode }> = [];
 
   let acc = "";
   segments.forEach((seg, idx) => {

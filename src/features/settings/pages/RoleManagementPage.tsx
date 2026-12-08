@@ -41,10 +41,10 @@ const QUICK_CREATE_ROLES: Array<{ code: string; name: string }> = [
   { code: "M-CONGDOAN", name: "Công đoạn" },
   { code: "M-HESOCHUAN", name: "Hệ số chuẩn" },
   { code: "M-HESOLAYOUT", name: "Hệ số layout" },
-  { code: "M-NSTN", name: "Năng suất theo ngày" },
+  { code: "M-NSTN", name: "Năng suất theo nhân công" },
   { code: "M-NSCTLAYOUT", name: "Năng suất chuẩn theo layout" },
   { code: "M-DIENTICHCHUAN", name: "Diện tích chuẩn" },
-  { code: "M-DLNS", name: "Dữ liệu và năng suất" },
+  { code: "M-DLNS", name: "Dữ liệu năng suất" },
   { code: "M-ERROR", name: "Dữ liệu lỗi" },
   { code: "M-BCNS", name: "Báo cáo năng suất" },
   { code: "M-TKL", name: "Thống kê lỗi" },
@@ -347,7 +347,7 @@ export const RoleManagementPage: React.FC = () => {
             loading={quickCreating}
             disabled={loading}
           >
-            Tạo nhanh 13 Role
+            Tạo nhanh {QUICK_CREATE_ROLES.length} Role
           </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             Thêm Role

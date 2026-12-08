@@ -57,6 +57,7 @@ const QUICK_CREATE_MODULES: Array<{ code: string; name: string }> = [
   { code: "productivity-entries", name: "Dữ liệu năng suất" },
   { code: "data-errors", name: "Dữ liệu lỗi" },
   { code: "productivity-reports", name: "Báo cáo năng suất" },
+  { code: "error-reports", name: "Thống kê lỗi" },
 ];
 
 function isRowActive(row: { isActive?: boolean | number; status?: number }): boolean {
@@ -615,7 +616,7 @@ export const MenuPermissionCatalogPage: React.FC = () => {
                       loading={quickCreating}
                       disabled={modulesLoading}
                     >
-                      Tạo nhanh 13 Module
+                      Tạo nhanh {QUICK_CREATE_MODULES.length} Module
                     </Button>
                     <Button
                       type="primary"

@@ -6,7 +6,6 @@ import {
   ChevronUp,
   Database,
   Factory,
-  Home,
   LineChart,
   LogOut,
   PieChart,
@@ -20,6 +19,7 @@ import { authService } from "@/services/authService";
 import { showToast } from "@/utils/toast";
 import logoImg from "@/assets/images/logo-white.png";
 import { VMesWordmark } from "@/components/common/VMesWordmark";
+import { DANH_MUC_VIEW_PERMS } from "@/app/router/guards";
 import "./Sidebar.css";
 
 interface SidebarProps {
@@ -32,18 +32,6 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
 }
-
-const DANH_MUC_VIEW_PERMS = [
-  "error-codes.view",
-  "workshops.view",
-  "teams.view",
-  "stages.view",
-  "standard-coefficients.view",
-  "layout-coefficients.view",
-  "standard-daily-productivities.view",
-  "layout-standard-productivities.view",
-  "standard-product-areas.view",
-];
 
 export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
   const location = useLocation();
@@ -217,16 +205,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
 
       {/* Navigation Sections */}
       <nav className="vg-sidebar-nav">
-        <button
-          type="button"
-          onClick={() => go("/")}
-          title={collapsed ? "Trang chủ" : undefined}
-          className={`vg-sidebar-overview-btn ${isPathActive("/") ? "is-active" : ""}`}
-        >
-          <Home size={17} style={{ flexShrink: 0 }} />
-          {!collapsed && <span>TRANG CHỦ</span>}
-        </button>
-
         {groups.map((group) => {
           const GroupIcon = group.icon;
           const isOpen = Boolean(openGroups[group.key]);

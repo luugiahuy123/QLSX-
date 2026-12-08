@@ -11,7 +11,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -23,7 +22,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel } from "@/utils/exportExcel";
 
 export const XuongTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -149,19 +147,6 @@ export const XuongTab: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "Xuong",
-      fileNamePrefix: "DanhMuc_Xuong",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Tên xưởng", width: 30, value: (r) => r.name },
-        { header: "Mã xưởng", width: 18, value: (r) => r.code },
-      ],
-    });
-  };
-
   const columns: ColumnsType<Workshop> = [
     {
       title: "STT",
@@ -203,13 +188,6 @@ export const XuongTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

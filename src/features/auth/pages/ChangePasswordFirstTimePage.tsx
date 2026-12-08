@@ -12,9 +12,11 @@ import { showToast } from "@/utils/toast";
 import { LockOutlined, LogoutOutlined } from "@ant-design/icons";
 import axios from "axios";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { authService } from "@/services/authService";
 import { userService } from "@/services/userService";
 import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
+import { sanitizeRedirectPath } from "@/utils/redirect";
 import logoImg from "@/assets/images/logo.png";
 
 const { Title, Text } = Typography;
@@ -72,7 +74,7 @@ export const ChangePasswordFirstTimePage: React.FC = () => {
         message: "Cập nhật mật khẩu thành công",
         description: "Bạn có thể bắt đầu sử dụng hệ thống.",
       });
-      const redirect = searchParams.get("redirect") || "/";
+      const redirect = sanitizeRedirectPath(searchParams.get("redirect"));
       navigate(redirect, { replace: true });
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 422) {
@@ -214,9 +216,15 @@ export const ChangePasswordFirstTimePage: React.FC = () => {
           <Button
             type="link"
             icon={<LogoutOutlined />}
-            onClick={() => {
-              logout();
-              navigate("/login", { replace: true });
+            onClick={async () => {
+              try {
+                await authService.logout();
+              } catch {
+                // ignore remote logout error
+              } finally {
+                logout();
+                navigate("/login", { replace: true });
+              }
             }}
           >
             Đăng xuất

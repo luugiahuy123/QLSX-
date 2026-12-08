@@ -13,7 +13,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
   PlusOutlined,
@@ -27,7 +26,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 interface MissingCodeRow {
   item_code: string;
@@ -94,6 +92,7 @@ export const HeSoChuanTab: React.FC = () => {
   const canAdd = hasPermission("standard-coefficients.create");
   const canEdit = hasPermission("standard-coefficients.update");
   const canDelete = hasPermission("standard-coefficients.delete");
+  const canViewEntries = hasPermission("productivity-entries.view");
 
   const [loading, setLoading] = useState(false);
   const { menuState, closeMenu, getRowProps } =
@@ -115,6 +114,16 @@ export const HeSoChuanTab: React.FC = () => {
   const [missingPage, setMissingPage] = useState(1);
 
   const checkMissing = useCallback(async (openModal = false) => {
+    if (!canViewEntries) {
+      if (openModal) {
+        showToast.warning({
+          message: "Không thể đối chiếu mã thiếu",
+          description:
+            "Cần quyền xem dữ liệu năng suất (productivity-entries.view) để đối chiếu mã thiếu.",
+        });
+      }
+      return;
+    }
     setMissingLoading(true);
     try {
       const [entriesRes, stdList] = await Promise.all([
@@ -153,7 +162,7 @@ export const HeSoChuanTab: React.FC = () => {
     } finally {
       setMissingLoading(false);
     }
-  }, []);
+  }, [canViewEntries]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -281,23 +290,6 @@ export const HeSoChuanTab: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "He so chuan",
-      fileNamePrefix: "DanhMuc_HeSoChuan",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Mã hàng", width: 24, value: (r) => r.item_code },
-        {
-          header: "Hệ số",
-          width: 16,
-          value: (r) => toExportNumber(r.coefficient),
-        },
-      ],
-    });
-  };
-
   const columns: ColumnsType<StandardCoefficient> = [
     {
       title: "STT",
@@ -347,13 +339,6 @@ export const HeSoChuanTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

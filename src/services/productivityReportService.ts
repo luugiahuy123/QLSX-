@@ -1,4 +1,8 @@
 import qlsxApiClient from "./api/qlsxApiClient";
+import {
+  extractFilenameFromContentDisposition,
+  getContentDispositionHeader,
+} from "@/utils/fileDownload";
 import type {
   ProductivityReportRow,
   TeamDailySummaryRow,
@@ -47,6 +51,10 @@ function normalizeTeamTotals(
   }));
 }
 
+function toNullableNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function normalizeTeamDaily(
   rows: TeamDailySummaryRow[] | undefined,
 ): TeamDailySummaryRow[] {
@@ -59,6 +67,8 @@ function normalizeTeamDaily(
     team_label:
       r.team_label ||
       `${r.workshop_name || ""} - ${r.team_name || ""}`.trim(),
+    ns_chuan_khoang: toNullableNumber(r.ns_chuan_khoang),
+    ratio_pct: toNullableNumber(r.ratio_pct),
   }));
 }
 
@@ -74,6 +84,8 @@ function normalizeTeamLayout(
     team_label:
       r.team_label ||
       `${r.workshop_name || ""} - ${r.team_name || ""}`.trim(),
+    ns_chuan_khoang: toNullableNumber(r.ns_chuan_khoang),
+    ratio_pct: toNullableNumber(r.ratio_pct),
   }));
 }
 
@@ -93,5 +105,23 @@ export const productivityReportService = {
       source_row_count: data?.source_row_count,
       calculation_basis: data?.calculation_basis,
     };
+  },
+
+  async exportExcel(
+    params: ProductivityReportQueryParams = {},
+  ): Promise<{ blob: Blob; filename: string }> {
+    const res = await qlsxApiClient.get<Blob>("/productivity-reports/export", {
+      params,
+      responseType: "blob",
+      timeout: 120000,
+    });
+
+    const fallback = `BaoCaoNangSuat_${params.date_from || "all"}_${params.date_to || "all"}.xlsx`;
+    const filename = extractFilenameFromContentDisposition(
+      getContentDispositionHeader(res.headers),
+      fallback,
+    );
+
+    return { blob: res.data, filename };
   },
 };

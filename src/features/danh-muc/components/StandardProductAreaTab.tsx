@@ -14,7 +14,6 @@ import type { ColumnsType } from "antd/es/table";
 import {
   CheckOutlined,
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
   PlusOutlined,
@@ -30,7 +29,6 @@ import {
   type ContextMenuActionItem,
 } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 function formatFixed4(val: unknown): string {
   if (val === null || val === undefined || val === "") return "—";
@@ -114,6 +112,10 @@ export const StandardProductAreaTab: React.FC = () => {
       values.standard_area === null || values.standard_area === undefined
         ? null
         : Number(values.standard_area);
+    if (standardArea !== null && (!Number.isFinite(standardArea) || standardArea <= 0)) {
+      showToast.warning("Diện tích chuẩn phải lớn hơn 0.");
+      return;
+    }
     const isSelected = Boolean(values.is_selected);
 
     setSubmitting(true);
@@ -188,38 +190,6 @@ export const StandardProductAreaTab: React.FC = () => {
           });
         }
       },
-    });
-  };
-
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows,
-      sheetName: "Dien tich chuan",
-      fileNamePrefix: "DanhMuc_DienTichChuan",
-      columns: [
-        { header: "STT", width: 8, value: (_r, idx) => idx + 1 },
-        {
-          header: "Diện tích chuẩn (m²)",
-          width: 22,
-          value: (r) => toExportNumber(r.standard_area),
-        },
-        {
-          header: "Mặc định",
-          width: 14,
-          value: (r) => (r.is_selected ? "Mặc định" : ""),
-        },
-        {
-          header: "Cập nhật bởi",
-          width: 24,
-          value: (r) => r.updated_by || "",
-        },
-        {
-          header: "Cập nhật lúc",
-          width: 18,
-          value: (r) =>
-            r.updated_at ? dayjs(r.updated_at).format("HH:mm DD/MM/YYYY") : "",
-        },
-      ],
     });
   };
 
@@ -325,13 +295,6 @@ export const StandardProductAreaTab: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
           </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={rows.length === 0}
-          >
-            Xuất Excel
-          </Button>
         </Space>
         {canAdd && (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
@@ -372,6 +335,7 @@ export const StandardProductAreaTab: React.FC = () => {
         <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
           <Form.Item name="standard_area" label="Diện tích chuẩn (m²)">
             <InputNumber
+              min={0.0001}
               precision={4}
               step={0.0001}
               style={{ width: "100%" }}

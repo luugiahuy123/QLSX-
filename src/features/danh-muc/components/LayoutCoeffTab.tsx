@@ -18,7 +18,6 @@ import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -38,7 +37,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 import { canEditLayoutDimensions } from "../utils/layoutCoeffRules";
 
 const { Title, Text } = Typography;
@@ -390,32 +388,6 @@ export const LayoutCoeffTab: React.FC = () => {
     },
   });
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "He so layout",
-      fileNamePrefix: "DanhMuc_HeSoLayout",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Mã hàng", width: 22, value: (r) => r.item_code },
-        { header: "Bộ", width: 10, value: (r) => toExportNumber(r.bundle) },
-        { header: "L (cm)", width: 12, value: (r) => toExportNumber(r.L) },
-        { header: "W (cm)", width: 12, value: (r) => toExportNumber(r.W) },
-        { header: "H (cm)", width: 12, value: (r) => toExportNumber(r.H) },
-        {
-          header: "Diện tích sản phẩm (m²)",
-          width: 24,
-          value: (r) => toExportNumber(r.coefficient),
-        },
-        {
-          header: "Hệ số layout",
-          width: 16,
-          value: (r) => toExportNumber(r.layout_ratio),
-        },
-      ],
-    });
-  };
-
   const columns: ColumnsType<LayoutCoefficient> = [
     {
       title: "STT",
@@ -494,13 +466,6 @@ export const LayoutCoeffTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={fetchAll} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

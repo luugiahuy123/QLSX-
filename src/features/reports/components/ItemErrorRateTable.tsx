@@ -11,43 +11,51 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { SearchOutlined } from "@ant-design/icons";
+import type { ErrorCode, Stage, Team } from "@/types/models";
 import type {
-  DataErrorRecord,
-  ErrorCode,
-  ProductivityEntry,
-  Stage,
-  Team,
-} from "@/types/models";
-import {
-  aggregateItemErrorRates,
-  type ItemErrorRatePairBreakdown,
-  type ItemErrorRateRow,
-  type ItemErrorRateTeamBreakdown,
-} from "../utils/reportAggregators";
+  ItemErrorRateItem,
+  ItemErrorRatePair,
+  ItemErrorRateTeam,
+} from "@/services/errorReportService";
 import { formatQty } from "../utils/reportQuantityUtils";
 
 const { Text } = Typography;
 
 interface ItemErrorRateTableProps {
-  errors: DataErrorRecord[];
-  entries: ProductivityEntry[];
+  rows: ItemErrorRateItem[];
+  loading?: boolean;
   stages: Stage[];
   teams: Team[];
   errorCodes: ErrorCode[];
+  qSearch: string;
+  teamId?: string;
+  stageIds: string[];
+  errorCodeFilter?: string;
+  onlyHasError: boolean;
+  onSearchChange: (val: string) => void;
+  onTeamChange: (teamId?: string) => void;
+  onStageIdsChange: (stageIds: string[]) => void;
+  onErrorCodeChange: (code?: string) => void;
+  onOnlyHasErrorChange: (checked: boolean) => void;
 }
 
 export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
-  errors,
-  entries,
+  rows,
+  loading = false,
   stages,
   teams,
   errorCodes,
+  qSearch,
+  teamId,
+  stageIds,
+  errorCodeFilter,
+  onlyHasError,
+  onSearchChange,
+  onTeamChange,
+  onStageIdsChange,
+  onErrorCodeChange,
+  onOnlyHasErrorChange,
 }) => {
-  const [teamId, setTeamId] = useState<string | undefined>();
-  const [stageIds, setStageIds] = useState<string[]>([]);
-  const [errorCodeFilter, setErrorCodeFilter] = useState<string | undefined>();
-  const [qSearch, setQSearch] = useState("");
-  const [onlyHasError, setOnlyHasError] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -64,35 +72,10 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
   const codeFullLabel = (code: string) =>
     errorCodeLabelMap.get(code.trim().toUpperCase()) || code;
 
-  const aggregated = useMemo(
-    () =>
-      aggregateItemErrorRates(errors, entries, stages, teams, {
-        teamId,
-        stageIds,
-      }),
-    [errors, entries, stages, teams, teamId, stageIds],
-  );
+  const formatPct = (v: number | null) =>
+    v != null && Number.isFinite(v) ? `${v.toFixed(1)}%` : "N/A";
 
-  const filtered = useMemo(() => {
-    const q = qSearch.trim().toLowerCase();
-    const list = aggregated.filter((r) => {
-      if (onlyHasError && r.errors <= 0) return false;
-      if (q && !r.item_code.toLowerCase().includes(q)) return false;
-      if (errorCodeFilter) {
-        const hit = r._pairs.some(
-          (p) =>
-            p.code.trim().toUpperCase() ===
-            errorCodeFilter.trim().toUpperCase(),
-        );
-        if (!hit) return false;
-      }
-      return true;
-    });
-
-    return [...list].sort((a, b) => b.rate - a.rate);
-  }, [aggregated, qSearch, onlyHasError, errorCodeFilter]);
-
-  const columns: ColumnsType<ItemErrorRateRow> = [
+  const columns: ColumnsType<ItemErrorRateItem> = [
     {
       title: "STT",
       key: "stt",
@@ -140,15 +123,18 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
       width: 120,
       align: "right",
       defaultSortOrder: "descend",
-      sorter: (a, b) => a.rate - b.rate,
-      render: (v: number) => (
-        <Tag
-          color={v === 0 ? "green" : v >= 5 ? "red" : "orange"}
-          className="tabular-nums"
-        >
-          {v.toFixed(2)}%
-        </Tag>
-      ),
+      sorter: (a, b) => (a.rate ?? -1) - (b.rate ?? -1),
+      render: (v: number | null) =>
+        v == null || !Number.isFinite(v) ? (
+          <Tag className="tabular-nums">N/A</Tag>
+        ) : (
+          <Tag
+            color={v === 0 ? "green" : v >= 5 ? "red" : "orange"}
+            className="tabular-nums"
+          >
+            {v.toFixed(2)}%
+          </Tag>
+        ),
     },
     {
       title: "Tổ lỗi cao nhất",
@@ -161,7 +147,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
           <Space direction="vertical" size={2}>
             {r.top_teams.map((t) => (
               <Text key={t.team_id} style={{ fontSize: 12 }}>
-                {t.team_name} ({formatQty(t.qty)} · {t.pct.toFixed(1)}%)
+                {t.team_name} ({formatQty(t.qty)} · {formatPct(t.pct)})
               </Text>
             ))}
           </Space>
@@ -178,7 +164,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
             {r.top_pairs.map((p, i) => (
               <Text key={i} style={{ fontSize: 12 }}>
                 {p.stage} — {codeFullLabel(p.code)} ({formatQty(p.qty)} ·{" "}
-                {p.pct.toFixed(1)}%)
+                {formatPct(p.pct)})
               </Text>
             ))}
           </Space>
@@ -186,8 +172,8 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
     },
   ];
 
-  const expandedRowRender = (record: ItemErrorRateRow) => {
-    const sortedPairs = [...record._pairs].sort((a, b) => {
+  const expandedRowRender = (record: ItemErrorRateItem) => {
+    const sortedPairs = [...record.pairs].sort((a, b) => {
       if (errorCodeFilter) {
         const ec = errorCodeFilter.trim().toUpperCase();
         const aMatch = a.code.trim().toUpperCase() === ec ? 1 : 0;
@@ -199,11 +185,11 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
 
     return (
       <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 16 }}>
-        <Table<ItemErrorRateTeamBreakdown>
+        <Table<ItemErrorRateTeam>
           rowKey="team_id"
           size="small"
           pagination={false}
-          dataSource={record._teams}
+          dataSource={record.teams}
           columns={[
             {
               title: "STT",
@@ -225,12 +211,12 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
               title: "Tỷ trọng",
               dataIndex: "pct",
               align: "center",
-              render: (v: number) => `${v.toFixed(1)}%`,
+              render: (v: number | null) => formatPct(v),
             },
           ]}
         />
 
-        <Table<ItemErrorRatePairBreakdown>
+        <Table<ItemErrorRatePair>
           rowKey={(p) => `${p.stage}__${p.code}`}
           size="small"
           pagination={false}
@@ -269,7 +255,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
               title: "Tỷ trọng",
               dataIndex: "pct",
               align: "center",
-              render: (v: number) => `${v.toFixed(1)}%`,
+              render: (v: number | null) => formatPct(v),
             },
           ]}
         />
@@ -286,11 +272,12 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
       <div className="vg-filter-bar" style={{ marginBottom: 14 }}>
         <Input
           allowClear
+          maxLength={100}
           prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
           placeholder="Tìm mã hàng..."
           value={qSearch}
           onChange={(e) => {
-            setQSearch(e.target.value);
+            onSearchChange(e.target.value);
             setCurrentPage(1);
           }}
           style={{ width: 200 }}
@@ -302,7 +289,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
           placeholder="Lọc theo tổ"
           value={teamId}
           onChange={(v) => {
-            setTeamId(v);
+            onTeamChange(v);
             setCurrentPage(1);
           }}
           options={teams.map((t) => ({ label: t.name, value: t.id }))}
@@ -316,7 +303,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
           placeholder="Lọc công đoạn"
           value={stageIds}
           onChange={(v) => {
-            setStageIds(v);
+            onStageIdsChange(v);
             setCurrentPage(1);
           }}
           options={stages.map((s) => ({ label: s.name, value: s.id }))}
@@ -329,7 +316,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
           placeholder="Lọc mã lỗi"
           value={errorCodeFilter}
           onChange={(v) => {
-            setErrorCodeFilter(v);
+            onErrorCodeChange(v);
             setCurrentPage(1);
           }}
           options={errorCodes.map((e) => ({
@@ -341,7 +328,7 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
         <Checkbox
           checked={onlyHasError}
           onChange={(e) => {
-            setOnlyHasError(e.target.checked);
+            onOnlyHasErrorChange(e.target.checked);
             setCurrentPage(1);
           }}
         >
@@ -349,11 +336,12 @@ export const ItemErrorRateTable: React.FC<ItemErrorRateTableProps> = ({
         </Checkbox>
       </div>
 
-      <Table<ItemErrorRateRow>
+      <Table<ItemErrorRateItem>
         rowKey="item_code"
         size="small"
+        loading={loading}
         columns={columns}
-        dataSource={filtered}
+        dataSource={rows}
         scroll={{ x: 1100 }}
         rowClassName={(r) =>
           r.errors === 0 ? "row-zero" : r.actual === 0 ? "row-warn" : ""

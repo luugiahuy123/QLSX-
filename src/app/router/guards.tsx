@@ -3,6 +3,7 @@ import { showToast } from "@/utils/toast";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { isFirstPasswordNotChanged, useAuthStore } from "@/stores/authStore";
 import { FullScreenLoader } from "@/components/common/FullScreenLoader";
+import { sanitizeRedirectPath } from "@/utils/redirect";
 
 function useHydrateSession() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -61,7 +62,7 @@ export const ForcePasswordGuard: React.FC = () => {
 
   if (!isFirstPasswordNotChanged(user?.is_first_password_changed)) {
     const params = new URLSearchParams(location.search);
-    const back = params.get("redirect") || "/";
+    const back = sanitizeRedirectPath(params.get("redirect"));
     return <Navigate to={back} replace />;
   }
 

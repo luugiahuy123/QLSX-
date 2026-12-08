@@ -12,7 +12,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -25,7 +24,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 function formatNumber(val: unknown, digits = 4): string {
   if (val === null || val === undefined || val === "") return "—";
@@ -41,6 +39,7 @@ export const LayoutStdTab: React.FC = () => {
     useTableContextMenu<LayoutStandardProductivity>();
   const canEdit = hasPermission("layout-standard-productivities.update");
   const canDelete = hasPermission("layout-standard-productivities.delete");
+  const canViewTeams = hasPermission("teams.view");
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -63,7 +62,7 @@ export const LayoutStdTab: React.FC = () => {
     try {
       const [list, teamList] = await Promise.all([
         layoutStandardProductivityService.listAll(),
-        teamService.listAll(),
+        canViewTeams ? teamService.listAll().catch(() => []) : Promise.resolve([]),
       ]);
       const teamMap = new Map<string, Team>(
         teamList.map((t) => [String(t.id), t]),
@@ -83,7 +82,7 @@ export const LayoutStdTab: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canViewTeams]);
 
   useEffect(() => {
     loadData();
@@ -136,6 +135,14 @@ export const LayoutStdTab: React.FC = () => {
       showToast.warning("Vui lòng chọn tổ.");
       return;
     }
+    if (
+      values.layout_std_qty !== null &&
+      values.layout_std_qty !== undefined &&
+      Number(values.layout_std_qty) < 0
+    ) {
+      showToast.warning("SL chuẩn layout không được âm.");
+      return;
+    }
     setSubmitting(true);
     try {
       await layoutStandardProductivityService.upsert({
@@ -177,39 +184,6 @@ export const LayoutStdTab: React.FC = () => {
           });
         }
       },
-    });
-  };
-
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows,
-      sheetName: "NS chuan layout",
-      fileNamePrefix: "DanhMuc_NangSuatChuanLayout",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        {
-          header: "Tổ",
-          width: 28,
-          value: (r) =>
-            r.team?.name ? `${r.team.name} (${r.team.code})` : r.team_id,
-        },
-        {
-          header: "SL chuẩn layout",
-          width: 18,
-          value: (r) => toExportNumber(r.layout_std_qty),
-        },
-        {
-          header: "Người cập nhật",
-          width: 22,
-          value: (r) => r.updated_by || "",
-        },
-        {
-          header: "Cập nhật lúc",
-          width: 18,
-          value: (r) =>
-            r.updated_at ? dayjs(r.updated_at).format("DD/MM/YYYY HH:mm") : "",
-        },
-      ],
     });
   };
 
@@ -275,13 +249,6 @@ export const LayoutStdTab: React.FC = () => {
         <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={rows.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
         {canAdd && (
@@ -369,6 +336,7 @@ export const LayoutStdTab: React.FC = () => {
           </Form.Item>
           <Form.Item name="layout_std_qty" label="SL chuẩn layout">
             <InputNumber
+              min={0}
               precision={4}
               step={0.0001}
               style={{ width: "100%" }}

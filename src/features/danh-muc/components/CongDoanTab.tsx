@@ -11,7 +11,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -23,7 +22,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel } from "@/utils/exportExcel";
 
 export const CongDoanTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -151,19 +149,6 @@ export const CongDoanTab: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "Cong doan",
-      fileNamePrefix: "DanhMuc_CongDoan",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Tên công đoạn", width: 32, value: (r) => r.name },
-        { header: "Mã công đoạn", width: 18, value: (r) => r.code },
-      ],
-    });
-  };
-
   const columns: ColumnsType<Stage> = [
     {
       title: "STT",
@@ -205,13 +190,6 @@ export const CongDoanTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

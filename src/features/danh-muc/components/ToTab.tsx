@@ -12,7 +12,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -25,7 +24,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel } from "@/utils/exportExcel";
 
 interface TeamRow extends Team {
   workshop_name: string;
@@ -37,6 +35,7 @@ export const ToTab: React.FC = () => {
   const canAdd = hasPermission("teams.create");
   const canEdit = hasPermission("teams.update");
   const canDelete = hasPermission("teams.delete");
+  const canViewWorkshops = hasPermission("workshops.view");
   const { menuState, closeMenu, getRowProps } = useTableContextMenu<TeamRow>();
 
   const [loading, setLoading] = useState(false);
@@ -63,7 +62,9 @@ export const ToTab: React.FC = () => {
         teamService.listAll(
           workshopFilter !== undefined ? { workshop_id: workshopFilter } : {},
         ),
-        workshopService.listAll(),
+        canViewWorkshops
+          ? workshopService.listAll().catch(() => [])
+          : Promise.resolve([]),
       ]);
       setWorkshops(wsList);
       const wsMap = new Map(wsList.map((w) => [w.id, w]));
@@ -86,7 +87,7 @@ export const ToTab: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [workshopFilter]);
+  }, [workshopFilter, canViewWorkshops]);
 
   useEffect(() => {
     loadData();
@@ -174,24 +175,6 @@ export const ToTab: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "To san xuat",
-      fileNamePrefix: "DanhMuc_To",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Tên tổ", width: 28, value: (r) => r.name },
-        { header: "Mã tổ", width: 16, value: (r) => r.code },
-        {
-          header: "Thuộc xưởng",
-          width: 26,
-          value: (r) => r.workshop?.name || r.workshop_name || "",
-        },
-      ],
-    });
-  };
-
   const columns: ColumnsType<TeamRow> = [
     {
       title: "STT",
@@ -259,13 +242,6 @@ export const ToTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

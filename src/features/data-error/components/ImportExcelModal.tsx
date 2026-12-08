@@ -17,6 +17,11 @@ import {
   type DataErrorBulkInsertRowError,
 } from "@/services/dataErrorService";
 import { extractQlsxMutationError } from "@/utils/errors";
+import {
+  chunkArray,
+  MAX_BULK_INSERT_BATCH_SIZE,
+  validateImportFileSize,
+} from "@/utils/requestLimits";
 import { cleanTextKey } from "../utils/bundleConversion";
 
 dayjs.extend(customParseFormat);
@@ -134,6 +139,15 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
     DataErrorBulkInsertRowError[]
   >([]);
   const [submitting, setSubmitting] = useState(false);
+  const [importedRowNums, setImportedRowNums] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [importProgress, setImportProgress] = useState<{
+    batchIndex: number;
+    batchTotal: number;
+    done: number;
+    total: number;
+  } | null>(null);
   const [tablePage, setTablePage] = useState(1);
   const [tablePageSize, setTablePageSize] = useState(20);
 
@@ -143,12 +157,19 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
     setHeaderError(null);
     setServerErrorMessage(null);
     setServerRowErrors([]);
+    setImportedRowNums(new Set());
+    setImportProgress(null);
     setTablePage(1);
   };
 
   const handleFile = async (file: File) => {
     resetState();
     setFileName(file.name);
+    const sizeErr = validateImportFileSize(file);
+    if (sizeErr) {
+      setHeaderError(sizeErr);
+      return;
+    }
     try {
       const isCsv = file.name.toLowerCase().endsWith(".csv");
       const wb = isCsv
@@ -463,11 +484,51 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
         return;
       }
 
-      const { data } = await dataErrorService.bulkInsert(payloadRows);
-      const insertedCount = data?.inserted_count ?? payloadRows.length;
+      const pendingPayload = payloadRows.filter(
+        (r) => !importedRowNums.has(Number(r.__row)),
+      );
+      if (pendingPayload.length === 0) {
+        showToast.success({
+          message: "Tất cả các dòng đã được import trước đó.",
+        });
+        resetState();
+        onSuccess();
+        return;
+      }
+
+      let totalInserted = 0;
+      const batches = chunkArray(pendingPayload, MAX_BULK_INSERT_BATCH_SIZE);
+      const nextImported = new Set(importedRowNums);
+      try {
+        for (let i = 0; i < batches.length; i++) {
+          const batch = batches[i];
+          setImportProgress({
+            batchIndex: i + 1,
+            batchTotal: batches.length,
+            done: totalInserted,
+            total: pendingPayload.length,
+          });
+          const { data } = await dataErrorService.bulkInsert(batch);
+          for (const item of batch) {
+            nextImported.add(Number(item.__row));
+          }
+          setImportedRowNums(new Set(nextImported));
+          totalInserted += data?.inserted_count ?? batch.length;
+        }
+      } catch (batchErr) {
+        const remainingCount = pendingPayload.length - totalInserted;
+        if (totalInserted > 0) {
+          showToast.warning({
+            message: `Đã nhập ${totalInserted} dòng thành công, còn ${remainingCount} dòng chưa nhập do lỗi ở lô tiếp theo.`,
+          });
+        }
+        throw batchErr;
+      } finally {
+        setImportProgress(null);
+      }
       showToast.success({
         message: "Import dữ liệu lỗi thành công",
-        description: `Đã nhập ${insertedCount} dòng.`,
+        description: `Đã nhập ${nextImported.size} dòng (${batches.length} lô).`,
       });
       resetState();
       onSuccess();
@@ -549,7 +610,11 @@ export const ImportExcelModal: React.FC<ImportExcelModalProps> = ({
             disabled={rows.length === 0 || invalidCount > 0 || Boolean(headerError)}
             onClick={handleConfirm}
           >
-            Import ({rows.length} dòng)
+            {submitting && importProgress
+              ? `Đang import lô ${importProgress.batchIndex}/${importProgress.batchTotal} (${importProgress.done}/${importProgress.total})...`
+              : importedRowNums.size > 0
+                ? `Import tiếp (${rows.length - importedRowNums.size}/${rows.length} dòng)`
+                : `Import (${rows.length} dòng)`}
           </Button>
         </Space>
       }

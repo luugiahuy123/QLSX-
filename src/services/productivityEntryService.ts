@@ -1,5 +1,9 @@
 import qlsxApiClient from "./api/qlsxApiClient";
 import type { PaginatedResponse, ProductivityEntry } from "@/types/models";
+import {
+  MAX_BULK_INSERT_BATCH_SIZE,
+  MAX_PAGE_SIZE,
+} from "@/utils/requestLimits";
 
 export interface ProductivityEntryQueryParams {
   page?: number;
@@ -182,9 +186,16 @@ function sanitizeBulkRow(
 
 export const productivityEntryService = {
   list(params: ProductivityEntryQueryParams | Record<string, unknown> = {}) {
+    const cleanParams = { ...params } as Record<string, unknown>;
+    if (cleanParams.per_page !== undefined) {
+      cleanParams.per_page = Math.min(
+        MAX_PAGE_SIZE,
+        Math.max(1, Number(cleanParams.per_page) || 50),
+      );
+    }
     return qlsxApiClient.get<
       ProductivityEntry[] | PaginatedResponse<ProductivityEntry>
-    >("/productivity-entries", { params });
+    >("/productivity-entries", { params: cleanParams });
   },
 
   async listAll(
@@ -292,7 +303,11 @@ export const productivityEntryService = {
     chunkSize = 300,
     onProgress?: (p: BulkProgress) => void,
   ) {
-    const chunks = chunkArray(rows, chunkSize);
+    const safeChunkSize = Math.min(
+      MAX_BULK_INSERT_BATCH_SIZE,
+      Math.max(1, Math.trunc(chunkSize) || 300),
+    );
+    const chunks = chunkArray(rows, safeChunkSize);
     let done = 0;
     let updated = 0;
     const total = rows.length;

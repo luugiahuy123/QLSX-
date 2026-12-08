@@ -39,8 +39,12 @@ export function unwrapList<T>(raw: unknown): T[] {
 
 export const rbacService = {
   // ===== Modules =====
-  async getModules(): Promise<RbacModuleDto[]> {
-    const { data } = await qlsxApiClient.get<unknown>("/rbac/modules");
+  async getModules(includeInactive = false): Promise<RbacModuleDto[]> {
+    const { data } = includeInactive
+      ? await qlsxApiClient.get<unknown>("/rbac/modules", {
+          params: { includeInactive: true },
+        })
+      : await qlsxApiClient.get<unknown>("/rbac/modules");
     return unwrapList<RbacModuleDto>(data);
   },
 
@@ -60,6 +64,13 @@ export const rbacService = {
 
   deactivateModule(id: string) {
     return qlsxApiClient.delete(`/rbac/modules/${id}`);
+  },
+
+  hardDeleteModule(id: string, confirmCascade = false) {
+    return qlsxApiClient.delete(
+      `/rbac/modules/${id}/hard-delete`,
+      confirmCascade ? { params: { confirmCascade: true } } : undefined,
+    );
   },
 
   // ===== Actions & Permissions =====
@@ -82,9 +93,20 @@ export const rbacService = {
     });
   },
 
+  hardDeletePermission(id: string, confirmCascade = false) {
+    return qlsxApiClient.delete(
+      `/rbac/permissions/${id}/hard-delete`,
+      confirmCascade ? { params: { confirmCascade: true } } : undefined,
+    );
+  },
+
   // ===== Roles =====
-  async getRoles(): Promise<RbacRoleDto[]> {
-    const { data } = await qlsxApiClient.get<unknown>("/rbac/roles");
+  async getRoles(includeInactive = false): Promise<RbacRoleDto[]> {
+    const { data } = includeInactive
+      ? await qlsxApiClient.get<unknown>("/rbac/roles", {
+          params: { includeInactive: true },
+        })
+      : await qlsxApiClient.get<unknown>("/rbac/roles");
     return unwrapList<RbacRoleDto>(data);
   },
 
@@ -104,6 +126,13 @@ export const rbacService = {
 
   deactivateRole(id: string) {
     return qlsxApiClient.delete(`/rbac/roles/${id}`);
+  },
+
+  hardDeleteRole(id: string, confirmCascade = false) {
+    return qlsxApiClient.delete(
+      `/rbac/roles/${id}/hard-delete`,
+      confirmCascade ? { params: { confirmCascade: true } } : undefined,
+    );
   },
 
   // ===== Role Permissions =====
@@ -130,6 +159,10 @@ export const rbacService = {
       `/rbac/roles/${roleId}/modules/${moduleId}/permissions`,
       { permissionIds },
     );
+  },
+
+  hardDeleteRolePermission(id: string) {
+    return qlsxApiClient.delete(`/rbac/role-permissions/${id}/hard-delete`);
   },
 
   // ===== Users & User Roles (employeeCode-based) =====

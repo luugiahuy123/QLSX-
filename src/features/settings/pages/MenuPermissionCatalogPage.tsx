@@ -11,9 +11,11 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+  DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -27,8 +29,10 @@ import type {
   RbacModuleDto,
   RbacPermissionDto,
 } from "@/types/rbac";
+import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
 import { showToast } from "@/utils/toast";
+import { RbacHardDeleteModal } from "../components/RbacHardDeleteModal";
 
 interface ModuleFormValues {
   code: string;
@@ -50,10 +54,9 @@ const QUICK_CREATE_MODULES: Array<{ code: string; name: string }> = [
   { code: "standard-daily-productivities", name: "Năng suất theo nhân công" },
   { code: "layout-standard-productivities", name: "Năng suất chuẩn theo layout" },
   { code: "standard-product-areas", name: "Diện tích chuẩn" },
-  { code: "DU_LIEU_NANG_SUAT", name: "Dữ liệu năng suất" },
-  { code: "DU_LIEU_LOI", name: "Dữ liệu lỗi" },
-  { code: "BAO_CAO_NANG_SUAT", name: "Báo cáo năng suất" },
-  { code: "THONG_KE_LOI", name: "Thống kê lỗi" },
+  { code: "productivity-entries", name: "Dữ liệu năng suất" },
+  { code: "data-errors", name: "Dữ liệu lỗi" },
+  { code: "productivity-reports", name: "Báo cáo năng suất" },
 ];
 
 function isRowActive(row: { isActive?: boolean | number; status?: number }): boolean {
@@ -67,7 +70,15 @@ function isRowActive(row: { isActive?: boolean | number; status?: number }): boo
 }
 
 export const MenuPermissionCatalogPage: React.FC = () => {
+  const isSystemAdmin = useAuthStore((s) =>
+    Boolean(s.authorization?.isSystemAdmin || s.authUser?.isSystemAdmin),
+  );
   const [activeTab, setActiveTab] = useState("modules");
+  const [hardDeleteTarget, setHardDeleteTarget] = useState<{
+    kind: "module" | "permission";
+    id: string;
+    name: string;
+  } | null>(null);
 
   // --- Modules ---
   const [modulesLoading, setModulesLoading] = useState(false);
@@ -95,7 +106,7 @@ export const MenuPermissionCatalogPage: React.FC = () => {
   const loadModules = useCallback(async () => {
     setModulesLoading(true);
     try {
-      setModules(await rbacService.getModules());
+      setModules(await rbacService.getModules(true));
     } catch (err) {
       showToast.error({
         message: "Không thể tải danh sách Module",
@@ -246,8 +257,8 @@ export const MenuPermissionCatalogPage: React.FC = () => {
 
     if (missing.length === 0) {
       showToast.info({
-        message: "Đã đủ 13 Module",
-        description: "Tất cả 13 Module theo giao diện QLSX đều đã tồn tại.",
+        message: `Đã đủ ${QUICK_CREATE_MODULES.length} Module`,
+        description: `Tất cả ${QUICK_CREATE_MODULES.length} Module theo giao diện QLSX đều đã tồn tại.`,
       });
       return;
     }
@@ -384,7 +395,7 @@ export const MenuPermissionCatalogPage: React.FC = () => {
     {
       title: "Thao tác",
       key: "ops",
-      width: 130,
+      width: 150,
       align: "center",
       render: (_, r) => (
         <Space size={4}>
@@ -400,6 +411,22 @@ export const MenuPermissionCatalogPage: React.FC = () => {
             >
               <Button size="small" danger icon={<StopOutlined />} />
             </Popconfirm>
+          )}
+          {isSystemAdmin && (
+            <Tooltip title="Xóa vĩnh viễn">
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() =>
+                  setHardDeleteTarget({
+                    kind: "module",
+                    id: r.id,
+                    name: `${r.name} (${r.code})`,
+                  })
+                }
+              />
+            </Tooltip>
           )}
         </Space>
       ),
@@ -505,6 +532,40 @@ export const MenuPermissionCatalogPage: React.FC = () => {
         );
       },
     },
+    ...(isSystemAdmin
+      ? [
+          {
+            title: "Thao tác",
+            key: "ops",
+            width: 100,
+            align: "center" as const,
+            render: (_: unknown, p: RbacPermissionDto) => {
+              const mod = p.module || moduleMap.get(p.moduleId);
+              const act = p.action || actionMap.get(p.actionId);
+              const code =
+                p.permissionCode ||
+                p.code ||
+                `${p.moduleCode || mod?.code || p.moduleId}.${p.actionCode || act?.code || p.actionId}`;
+              return (
+                <Tooltip title="Xóa vĩnh viễn">
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() =>
+                      setHardDeleteTarget({
+                        kind: "permission",
+                        id: p.id,
+                        name: code,
+                      })
+                    }
+                  />
+                </Tooltip>
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -769,6 +830,27 @@ export const MenuPermissionCatalogPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      <RbacHardDeleteModal
+        open={Boolean(hardDeleteTarget)}
+        targetName={hardDeleteTarget?.name || ""}
+        onExecute={(confirmCascade) =>
+          hardDeleteTarget?.kind === "module"
+            ? rbacService.hardDeleteModule(hardDeleteTarget.id, confirmCascade)
+            : rbacService.hardDeletePermission(
+                hardDeleteTarget!.id,
+                confirmCascade,
+              )
+        }
+        onClose={() => setHardDeleteTarget(null)}
+        onSuccess={async () => {
+          if (hardDeleteTarget?.kind === "module") {
+            await Promise.all([loadModules(), loadPermissions(filterModuleId)]);
+          } else {
+            await loadPermissions(filterModuleId);
+          }
+        }}
+      />
     </div>
   );
 };

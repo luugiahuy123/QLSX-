@@ -161,4 +161,46 @@ describe("authStore & CentralAuthorization mapping", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
     expect(localStorage.getItem("auth_user")).toBeNull();
   });
+
+  it("matches exact permission codes case-insensitively without false alias matching", async () => {
+    vi.spyOn(authService, "me").mockResolvedValue({
+      data: {
+        userId: 500,
+        displayName: "HƯNG NGUYỄN",
+        email: "hung@vinhgiapottery.com",
+        employeeCode: "VGNV00500",
+        isSystemAdmin: false,
+      },
+    } as never);
+    vi.spyOn(authService, "testQlsxAuth").mockResolvedValue({
+      data: { ok: true },
+    } as never);
+    vi.spyOn(authService, "getQlsxAuthorization").mockResolvedValue({
+      data: {
+        userId: 500,
+        employeeCode: "VGNV00500",
+        applicationId: 7,
+        applicationCode: "QLSX",
+        isSystemAdmin: false,
+        hasFullAccess: false,
+        roles: [{ id: "r1", code: "m-maloi", name: "Mã lỗi" }],
+        permissionCodes: [
+          "error-codes.view",
+          "ERROR-CODES.CREATE",
+          "MA_LOI.VIEW",
+        ],
+      },
+    } as never);
+
+    const ok = await useAuthStore.getState().hydrateSession({ force: true });
+    expect(ok).toBe(true);
+
+    const state = useAuthStore.getState();
+    expect(state.hasPermission("error-codes.view")).toBe(true);
+    expect(state.hasPermission("ERROR-CODES.VIEW")).toBe(true);
+    expect(state.hasPermission("error-codes.create")).toBe(true);
+    expect(state.hasPermission("error-codes.delete")).toBe(false);
+    expect(state.hasPermission("workshops.view")).toBe(false);
+    expect(state.hasPermission("MA_LOI.VIEW")).toBe(true);
+  });
 });

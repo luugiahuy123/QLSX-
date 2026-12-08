@@ -1,15 +1,14 @@
-import React, { useState } from "react";
+import React from "react";
 import { Avatar, Dropdown, Space } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { showToast } from "@/utils/toast";
 import type { MenuProps } from "antd";
-import { ChevronDown, KeyRound, LogOut, Settings, User } from "lucide-react";
+import { ChevronDown, LogOut, Settings, User } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
 import { hrProfileService } from "@/services/hrProfileService";
 import { resolveHrAvatarUrl, resolveStoragePath } from "@/utils/storage";
-import { ChangePasswordModal } from "@/components/common/ChangePasswordModal";
 import defaultAvatar from "@/assets/images/avatar.png";
 
 interface AppHeaderProps {
@@ -24,7 +23,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
   const roles = useAuthStore((s) => s.rolesList);
   const isAdmin = useAuthStore((s) => s.isAdmin());
   const logoutStore = useAuthStore((s) => s.logout);
-  const [changePassOpen, setChangePassOpen] = useState(false);
 
   const employeeCode = (
     authorization?.employeeCode ||
@@ -96,12 +94,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
           },
         ]
       : []),
-    {
-      key: "change-password",
-      icon: <KeyRound size={15} />,
-      label: "Đổi mật khẩu",
-      onClick: () => setChangePassOpen(true),
-    },
     { type: "divider" },
     {
       key: "logout",
@@ -167,11 +159,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ leftNode }) => {
           <ChevronDown size={14} color="#64748b" aria-hidden="true" />
         </button>
       </Dropdown>
-
-      <ChangePasswordModal
-        open={changePassOpen}
-        onClose={() => setChangePassOpen(false)}
-      />
     </header>
   );
 };

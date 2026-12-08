@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -42,6 +43,7 @@ import {
 import dayjs, { type Dayjs } from "dayjs";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
+import { validateDateRangeLimit } from "@/utils/requestLimits";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
 import { stageService } from "@/services/stageService";
@@ -93,10 +95,42 @@ import "./HomePage.css";
 const { RangePicker } = DatePicker;
 const { Title, Text } = Typography;
 
+const DANH_MUC_VIEW_PERMS = [
+  "error-codes.view",
+  "workshops.view",
+  "teams.view",
+  "stages.view",
+  "standard-coefficients.view",
+  "layout-coefficients.view",
+  "standard-daily-productivities.view",
+  "layout-standard-productivities.view",
+  "standard-product-areas.view",
+];
+
+function isForbiddenError(err: unknown): boolean {
+  return (err as { response?: { status?: number } })?.response?.status === 403;
+}
+
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAdmin = useAuthStore((s) => s.hasFullAccess());
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const authorization = useAuthStore((s) => s.authorization);
+
+  const canViewWorkshops = hasPermission("workshops.view");
+  const canViewTeams = hasPermission("teams.view");
+  const canViewStages = hasPermission("stages.view");
+  const canViewStdCoeff = hasPermission("standard-coefficients.view");
+  const canViewLayoutCoeff = hasPermission("layout-coefficients.view");
+  const canViewEntries = hasPermission("productivity-entries.view");
+  const canViewErrors = hasPermission("data-errors.view");
+  const canViewProductivityReport = hasPermission("productivity-reports.view");
+  const canViewErrorReport = canViewErrors && canViewEntries;
+  const canViewAnyDanhMuc = useMemo(
+    () => isAdmin || DANH_MUC_VIEW_PERMS.some((p) => hasPermission(p)),
+    [isAdmin, hasPermission, authorization],
+  );
 
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => [
     dayjs().startOf("month"),
@@ -120,46 +154,85 @@ export const HomePage: React.FC = () => {
   const [errors, setErrors] = useState<DataErrorRecord[]>([]);
 
   useEffect(() => {
-    Promise.all([
-      workshopService.listAll(),
-      teamService.listAll(),
-      stageService.listAll(),
-      standardCoefficientService.listAll(),
-      layoutCoefficientService.listAll(),
-    ])
-      .then(([wsList, tmList, stList, stdList, layList]) => {
-        setWorkshops(wsList);
-        setTeams(tmList);
-        setStages(stList);
+    let active = true;
+    Promise.allSettled([
+      canViewWorkshops ? workshopService.listAll() : Promise.resolve([]),
+      canViewTeams ? teamService.listAll() : Promise.resolve([]),
+      canViewStages ? stageService.listAll() : Promise.resolve([]),
+      canViewStdCoeff
+        ? standardCoefficientService.listAll()
+        : Promise.resolve([]),
+      canViewLayoutCoeff
+        ? layoutCoefficientService.listAll()
+        : Promise.resolve([]),
+    ]).then((results) => {
+      if (!active) return;
 
+      const [wsRes, tmRes, stRes, stdRes, layRes] = results;
+
+      if (wsRes.status === "fulfilled") setWorkshops(wsRes.value);
+      if (tmRes.status === "fulfilled") setTeams(tmRes.value);
+      if (stRes.status === "fulfilled") setStages(stRes.value);
+
+      if (stdRes.status === "fulfilled") {
         const nextStd = new Map<string, number>();
-        for (const r of stdList) {
+        for (const r of stdRes.value) {
           const c = toCode(r.item_code);
           const v = toFiniteNumber(r.coefficient);
           if (c && v !== null) nextStd.set(c, v);
         }
         setStdCoeffMap(nextStd);
+      }
 
+      if (layRes.status === "fulfilled") {
         const nextLay = new Map<string, number>();
-        for (const r of layList) {
+        for (const r of layRes.value) {
           const k = toLayoutKey(r.item_code);
           const v = toFiniteNumber(r.layout_ratio);
           if (k && v !== null) nextLay.set(k, v);
         }
         setLayoutRatioMap(nextLay);
-        setMasterLoaded(true);
-      })
-      .catch((err) => {
+      }
+
+      const firstNon403 = results.find(
+        (r): r is PromiseRejectedResult =>
+          r.status === "rejected" && !isForbiddenError(r.reason),
+      );
+      if (firstNon403) {
         showToast.error({
           message: "Không thể tải danh mục tổng hợp",
-          description: extractAxiosErrorMessage(err),
+          description: extractAxiosErrorMessage(firstNon403.reason),
         });
-        setMasterLoaded(true);
-      });
-  }, []);
+      }
+
+      setMasterLoaded(true);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    canViewWorkshops,
+    canViewTeams,
+    canViewStages,
+    canViewStdCoeff,
+    canViewLayoutCoeff,
+  ]);
 
   const loadDashboardData = useCallback(async () => {
     if (!dateRange?.[0] || !dateRange?.[1]) return;
+    if (!canViewEntries && !canViewErrors) {
+      setEntries([]);
+      setErrors([]);
+      return;
+    }
+
+    const rangeErr = validateDateRangeLimit(dateRange[0], dateRange[1]);
+    if (rangeErr) {
+      showToast.warning(rangeErr);
+      return;
+    }
+
     setLoading(true);
     try {
       const df = dateRange[0].format("YYYY-MM-DD");
@@ -171,21 +244,32 @@ export const HomePage: React.FC = () => {
       };
       if (workshopId !== undefined) baseParams.workshop_id = workshopId;
 
-      const [entryRows, errorRows] = await Promise.all([
-        productivityEntryService.listAll(baseParams),
-        dataErrorService.listAll({ ...baseParams, per_page: 500 }),
+      const [entryRes, errorRes] = await Promise.allSettled([
+        canViewEntries
+          ? productivityEntryService.listAll(baseParams)
+          : Promise.resolve([]),
+        canViewErrors
+          ? dataErrorService.listAll({ ...baseParams, per_page: 500 })
+          : Promise.resolve([]),
       ]);
-      setEntries(entryRows);
-      setErrors(errorRows);
-    } catch (err) {
-      showToast.error({
-        message: "Không thể tải dữ liệu trang chủ",
-        description: extractAxiosErrorMessage(err),
-      });
+
+      if (entryRes.status === "fulfilled") setEntries(entryRes.value);
+      if (errorRes.status === "fulfilled") setErrors(errorRes.value);
+
+      const firstNon403 = [entryRes, errorRes].find(
+        (r): r is PromiseRejectedResult =>
+          r.status === "rejected" && !isForbiddenError(r.reason),
+      );
+      if (firstNon403) {
+        showToast.error({
+          message: "Không thể tải dữ liệu trang chủ",
+          description: extractAxiosErrorMessage(firstNon403.reason),
+        });
+      }
     } finally {
       setLoading(false);
     }
-  }, [dateRange, workshopId]);
+  }, [dateRange, workshopId, canViewEntries, canViewErrors]);
 
   useEffect(() => {
     if (masterLoaded) {
@@ -377,36 +461,56 @@ export const HomePage: React.FC = () => {
   ];
 
   const shortcuts = [
-    {
-      title: "Danh mục sản xuất",
-      desc: "Mã lỗi, xưởng, tổ, công đoạn & hệ số",
-      path: "/san-xuat/danh-muc",
-      icon: Database,
-    },
-    {
-      title: "Dữ liệu năng suất",
-      desc: "Nhập liệu, tính toán & Import/Export",
-      path: "/san-xuat/nang-suat",
-      icon: LineChart,
-    },
-    {
-      title: "Dữ liệu đầu vào lỗi",
-      desc: "Ghi nhận lỗi theo công đoạn & hàng hủy",
-      path: "/san-xuat/dau-vao-loi",
-      icon: AlertTriangle,
-    },
-    {
-      title: "Báo cáo năng suất",
-      desc: "Chi tiết sản lượng & đối chiếu KPI",
-      path: "/san-xuat/bao-cao-nang-suat",
-      icon: BarChart3,
-    },
-    {
-      title: "Báo cáo thống kê lỗi",
-      desc: "Phân tích lỗi theo tổ, công đoạn & mã hàng",
-      path: "/san-xuat/bao-cao-layout",
-      icon: PieChartIcon,
-    },
+    ...(canViewAnyDanhMuc
+      ? [
+          {
+            title: "Danh mục sản xuất",
+            desc: "Mã lỗi, xưởng, tổ, công đoạn & hệ số",
+            path: "/san-xuat/danh-muc",
+            icon: Database,
+          },
+        ]
+      : []),
+    ...(canViewEntries
+      ? [
+          {
+            title: "Dữ liệu năng suất",
+            desc: "Nhập liệu, tính toán & Import/Export",
+            path: "/san-xuat/nang-suat",
+            icon: LineChart,
+          },
+        ]
+      : []),
+    ...(canViewErrors
+      ? [
+          {
+            title: "Dữ liệu đầu vào lỗi",
+            desc: "Ghi nhận lỗi theo công đoạn & hàng hủy",
+            path: "/san-xuat/dau-vao-loi",
+            icon: AlertTriangle,
+          },
+        ]
+      : []),
+    ...(canViewProductivityReport
+      ? [
+          {
+            title: "Báo cáo năng suất",
+            desc: "Chi tiết sản lượng & đối chiếu KPI",
+            path: "/san-xuat/bao-cao-nang-suat",
+            icon: BarChart3,
+          },
+        ]
+      : []),
+    ...(canViewErrorReport
+      ? [
+          {
+            title: "Báo cáo thống kê lỗi",
+            desc: "Phân tích lỗi theo tổ, công đoạn & mã hàng",
+            path: "/san-xuat/bao-cao-layout",
+            icon: PieChartIcon,
+          },
+        ]
+      : []),
     ...(isAdmin
       ? [
           {
@@ -470,6 +574,15 @@ export const HomePage: React.FC = () => {
 
       <Spin spinning={loading}>
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          {!canViewEntries && !canViewErrors && (
+            <Alert
+              type="info"
+              showIcon
+              message="Tài khoản của bạn chưa được cấp quyền xem dữ liệu tổng quan sản xuất"
+              description="Liên hệ quản trị viên để được gán vai trò phù hợp trong Cài đặt hệ thống."
+            />
+          )}
+
           {/* 4 Executive KPI Cards */}
           <Row gutter={[16, 16]}>
             <Col xs={24} sm={12} xl={6}>
@@ -614,13 +727,15 @@ export const HomePage: React.FC = () => {
                 size="small"
                 title="Sản lượng SLSP theo Tổ (Top 10)"
                 extra={
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => navigate("/san-xuat/bao-cao-nang-suat")}
-                  >
-                    Xem báo cáo năng suất
-                  </Button>
+                  canViewProductivityReport ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate("/san-xuat/bao-cao-nang-suat")}
+                    >
+                      Xem báo cáo năng suất
+                    </Button>
+                  ) : null
                 }
               >
                 {teamTotals.length === 0 ? (
@@ -707,13 +822,15 @@ export const HomePage: React.FC = () => {
                 size="small"
                 title="Tỷ lệ lỗi theo Công đoạn phát sinh (%)"
                 extra={
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => navigate("/san-xuat/bao-cao-layout")}
-                  >
-                    Xem thống kê lỗi
-                  </Button>
+                  canViewErrorReport ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate("/san-xuat/bao-cao-layout")}
+                    >
+                      Xem thống kê lỗi
+                    </Button>
+                  ) : null
                 }
               >
                 {stageSummary.slices.length === 0 ? (
@@ -808,13 +925,15 @@ export const HomePage: React.FC = () => {
                 size="small"
                 title="Tỷ lệ lỗi theo Tổ"
                 extra={
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => navigate("/san-xuat/bao-cao-layout")}
-                  >
-                    Chi tiết
-                  </Button>
+                  canViewErrorReport ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate("/san-xuat/bao-cao-layout")}
+                    >
+                      Chi tiết
+                    </Button>
+                  ) : null
                 }
               >
                 <Table
@@ -835,13 +954,15 @@ export const HomePage: React.FC = () => {
                 size="small"
                 title="Top Mã hàng phát sinh lỗi nhiều nhất"
                 extra={
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => navigate("/san-xuat/dau-vao-loi")}
-                  >
-                    Nhập liệu lỗi
-                  </Button>
+                  canViewErrors ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate("/san-xuat/dau-vao-loi")}
+                    >
+                      Nhập liệu lỗi
+                    </Button>
+                  ) : null
                 }
               >
                 <Table
@@ -858,64 +979,66 @@ export const HomePage: React.FC = () => {
           </Row>
 
           {/* Quick Shortcuts */}
-          <Card
-            className="vg-card"
-            size="small"
-            title="Truy cập nhanh phân hệ"
-          >
-            <Row gutter={[12, 12]}>
-              {shortcuts.map((s) => {
-                const Icon = s.icon;
-                return (
-                  <Col xs={24} sm={12} lg={8} key={s.path}>
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      className="vg-home-shortcut"
-                      onClick={() => navigate(s.path)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          navigate(s.path);
-                        }
-                      }}
-                    >
+          {shortcuts.length > 0 && (
+            <Card
+              className="vg-card"
+              size="small"
+              title="Truy cập nhanh phân hệ"
+            >
+              <Row gutter={[12, 12]}>
+                {shortcuts.map((s) => {
+                  const Icon = s.icon;
+                  return (
+                    <Col xs={24} sm={12} lg={8} key={s.path}>
                       <div
-                        style={{
-                          width: 38,
-                          height: 38,
-                          borderRadius: 9,
-                          background: "#edf8fb",
-                          border: "1px solid #b8e1e9",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
+                        role="button"
+                        tabIndex={0}
+                        className="vg-home-shortcut"
+                        onClick={() => navigate(s.path)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            navigate(s.path);
+                          }
                         }}
                       >
-                        <Icon size={18} color="#0e6481" />
-                      </div>
-                      <div style={{ flex: 1 }}>
                         <div
                           style={{
-                            fontWeight: 600,
-                            fontSize: 14,
-                            color: "#17212b",
+                            width: 38,
+                            height: 38,
+                            borderRadius: 9,
+                            background: "#edf8fb",
+                            border: "1px solid #b8e1e9",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
                           }}
                         >
-                          {s.title}
+                          <Icon size={18} color="#0e6481" />
                         </div>
-                        <div style={{ fontSize: 12.5, color: "#64748b" }}>
-                          {s.desc}
+                        <div style={{ flex: 1 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              fontSize: 14,
+                              color: "#17212b",
+                            }}
+                          >
+                            {s.title}
+                          </div>
+                          <div style={{ fontSize: 12.5, color: "#64748b" }}>
+                            {s.desc}
+                          </div>
                         </div>
+                        <ArrowRight size={16} color="#94a3b8" />
                       </div>
-                      <ArrowRight size={16} color="#94a3b8" />
-                    </div>
-                  </Col>
-                );
-              })}
-            </Row>
-          </Card>
+                    </Col>
+                  );
+                })}
+              </Row>
+            </Card>
+          )}
         </Space>
       </Spin>
     </div>

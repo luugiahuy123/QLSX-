@@ -11,7 +11,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -23,7 +22,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel } from "@/utils/exportExcel";
 
 export const MaLoiTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -153,19 +151,6 @@ export const MaLoiTab: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows: filtered,
-      sheetName: "Ma loi",
-      fileNamePrefix: "DanhMuc_MaLoi",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        { header: "Mã lỗi", width: 16, value: (r) => r.code },
-        { header: "Dạng lỗi", width: 34, value: (r) => r.name },
-      ],
-    });
-  };
-
   const columns: ColumnsType<ErrorCode> = [
     {
       title: "STT",
@@ -207,13 +192,6 @@ export const MaLoiTab: React.FC = () => {
           />
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
 

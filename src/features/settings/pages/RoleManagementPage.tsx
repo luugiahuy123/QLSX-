@@ -8,9 +8,11 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+  DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -22,8 +24,10 @@ import {
 import { useNavigate } from "react-router-dom";
 import { rbacService } from "@/services/rbacService";
 import type { RbacRoleDto } from "@/types/rbac";
+import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
 import { showToast } from "@/utils/toast";
+import { RbacHardDeleteModal } from "../components/RbacHardDeleteModal";
 
 interface RoleFormValues {
   code: string;
@@ -54,7 +58,12 @@ function isRoleActive(r: RbacRoleDto): boolean {
 
 export const RoleManagementPage: React.FC = () => {
   const navigate = useNavigate();
+  const isSystemAdmin = useAuthStore((s) =>
+    Boolean(s.authorization?.isSystemAdmin || s.authUser?.isSystemAdmin),
+  );
   const [loading, setLoading] = useState(false);
+  const [hardDeleteRoleTarget, setHardDeleteRoleTarget] =
+    useState<RbacRoleDto | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [quickCreating, setQuickCreating] = useState(false);
   const [rows, setRows] = useState<RbacRoleDto[]>([]);
@@ -69,7 +78,7 @@ export const RoleManagementPage: React.FC = () => {
   const loadRoles = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await rbacService.getRoles());
+      setRows(await rbacService.getRoles(true));
     } catch (err) {
       showToast.error({
         message: "Không thể tải danh sách Role",
@@ -263,7 +272,7 @@ export const RoleManagementPage: React.FC = () => {
     {
       title: "Thao tác",
       key: "actions",
-      width: 220,
+      width: 240,
       align: "center",
       render: (_, r) => (
         <Space size={4}>
@@ -286,6 +295,16 @@ export const RoleManagementPage: React.FC = () => {
             >
               <Button size="small" danger icon={<StopOutlined />} />
             </Popconfirm>
+          )}
+          {isSystemAdmin && (
+            <Tooltip title="Xóa vĩnh viễn">
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => setHardDeleteRoleTarget(r)}
+              />
+            </Tooltip>
           )}
         </Space>
       ),
@@ -398,6 +417,20 @@ export const RoleManagementPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      <RbacHardDeleteModal
+        open={Boolean(hardDeleteRoleTarget)}
+        targetName={
+          hardDeleteRoleTarget
+            ? `${hardDeleteRoleTarget.name} (${hardDeleteRoleTarget.code})`
+            : ""
+        }
+        onExecute={(confirmCascade) =>
+          rbacService.hardDeleteRole(hardDeleteRoleTarget!.id, confirmCascade)
+        }
+        onClose={() => setHardDeleteRoleTarget(null)}
+        onSuccess={loadRoles}
+      />
     </div>
   );
 };

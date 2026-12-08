@@ -1,0 +1,37 @@
+.vg-vmes-wordmark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  user-select: none;
+}
+
+.vg-vmes-svg {
+  display: block;
+  width: auto;
+  overflow: visible;
+}
+
+.vg-vmes-wordmark--lg {
+  margin-top: 2px;
+}
+
+.vg-vmes-wordmark--lg .vg-vmes-svg {
+  height: 46px;
+}
+
+.vg-vmes-wordmark--sm .vg-vmes-svg {
+  height: 28px;
+}
+
+.vg-vmes-v {
+  filter: drop-shadow(0 2px 5px rgba(238, 29, 0, 0.24));
+}
+
+.vg-vmes-wordmark--light .vg-vmes-letters {
+  filter: drop-shadow(0 2px 4px rgba(9, 48, 110, 0.22));
+}
+
+.vg-vmes-wordmark--dark .vg-vmes-letters {
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.24));
+}

@@ -19,6 +19,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
 import { showToast } from "@/utils/toast";
 import logoImg from "@/assets/images/logo-white.png";
+import { VMesWordmark } from "@/components/common/VMesWordmark";
 import "./Sidebar.css";
 
 interface SidebarProps {
@@ -32,11 +33,25 @@ interface NavItem {
   icon: LucideIcon;
 }
 
+const DANH_MUC_VIEW_PERMS = [
+  "error-codes.view",
+  "workshops.view",
+  "teams.view",
+  "stages.view",
+  "standard-coefficients.view",
+  "layout-coefficients.view",
+  "standard-daily-productivities.view",
+  "layout-standard-productivities.view",
+  "standard-product-areas.view",
+];
+
 export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const logoutStore = useAuthStore((s) => s.logout);
   const isAdmin = useAuthStore((s) => s.isAdmin());
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  useAuthStore((s) => s.authorization);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     production: true,
@@ -68,31 +83,56 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
     }
   };
 
+  const canViewDanhMuc =
+    isAdmin || DANH_MUC_VIEW_PERMS.some((perm) => hasPermission(perm));
+  const canViewEntries = hasPermission("productivity-entries.view");
+  const canViewErrors = hasPermission("data-errors.view");
+  const canViewProductivityReport = hasPermission("productivity-reports.view");
+  const canViewErrorReport = canViewErrors && canViewEntries;
+
   const productionItems: NavItem[] = [
-    { path: "/san-xuat/danh-muc", label: "Danh mục", icon: Database },
-    {
-      path: "/san-xuat/nang-suat",
-      label: "Dữ liệu năng suất",
-      icon: LineChart,
-    },
-    {
-      path: "/san-xuat/dau-vao-loi",
-      label: "Dữ liệu lỗi",
-      icon: AlertTriangle,
-    },
+    ...(canViewDanhMuc
+      ? [{ path: "/san-xuat/danh-muc", label: "Danh mục", icon: Database }]
+      : []),
+    ...(canViewEntries
+      ? [
+          {
+            path: "/san-xuat/nang-suat",
+            label: "Dữ liệu năng suất",
+            icon: LineChart,
+          },
+        ]
+      : []),
+    ...(canViewErrors
+      ? [
+          {
+            path: "/san-xuat/dau-vao-loi",
+            label: "Dữ liệu lỗi",
+            icon: AlertTriangle,
+          },
+        ]
+      : []),
   ];
 
   const reportItems: NavItem[] = [
-    {
-      path: "/san-xuat/bao-cao-nang-suat",
-      label: "Báo cáo năng suất",
-      icon: LineChart,
-    },
-    {
-      path: "/san-xuat/bao-cao-layout",
-      label: "Thống kê lỗi",
-      icon: PieChart,
-    },
+    ...(canViewProductivityReport
+      ? [
+          {
+            path: "/san-xuat/bao-cao-nang-suat",
+            label: "Báo cáo năng suất",
+            icon: LineChart,
+          },
+        ]
+      : []),
+    ...(canViewErrorReport
+      ? [
+          {
+            path: "/san-xuat/bao-cao-layout",
+            label: "Thống kê lỗi",
+            icon: PieChart,
+          },
+        ]
+      : []),
   ];
 
   const groups: Array<{
@@ -101,18 +141,26 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
     icon: LucideIcon;
     items: NavItem[];
   }> = [
-    {
-      key: "production",
-      label: "QUẢN LÝ SẢN XUẤT",
-      icon: Factory,
-      items: productionItems,
-    },
-    {
-      key: "report",
-      label: "BÁO CÁO",
-      icon: BarChart3,
-      items: reportItems,
-    },
+    ...(productionItems.length > 0
+      ? [
+          {
+            key: "production",
+            label: "QUẢN LÝ SẢN XUẤT",
+            icon: Factory,
+            items: productionItems,
+          },
+        ]
+      : []),
+    ...(reportItems.length > 0
+      ? [
+          {
+            key: "report",
+            label: "BÁO CÁO",
+            icon: BarChart3,
+            items: reportItems,
+          },
+        ]
+      : []),
     ...(isAdmin
       ? [
           {
@@ -159,7 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onNavigate }) => {
         </div>
         {!collapsed && (
           <>
-            <div className="vg-sidebar-brand-title">VINH GIA QLSX</div>
+            <VMesWordmark variant="dark" size="sm" />
             <div className="vg-sidebar-brand-sub">
               HỆ THỐNG QUẢN LÝ SẢN XUẤT
             </div>

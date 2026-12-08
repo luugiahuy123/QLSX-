@@ -18,7 +18,6 @@ import {
   CalculatorOutlined,
   ClearOutlined,
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   SearchOutlined,
@@ -27,7 +26,6 @@ import {
 import { AlertTriangle } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import utc from "dayjs/plugin/utc";
-import * as XLSX from "xlsx";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
 import { stageService } from "@/services/stageService";
@@ -38,6 +36,7 @@ import {
 import type { DataErrorRecord, Stage, Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
+import { validateDateRangeLimit } from "@/utils/requestLimits";
 import { PageHeader } from "@/components/common/PageHeader";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
@@ -59,18 +58,15 @@ function formatNumber(v: unknown): string {
   return Number.isFinite(n) ? Math.round(n).toLocaleString("vi-VN") : "—";
 }
 
-function toNumberOrNull(v: unknown): number | null {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
 export const DataErrorPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canView = hasPermission("data-errors.view");
   const canAdd = hasPermission("data-errors.create");
   const canEdit = hasPermission("data-errors.update");
   const canDelete = hasPermission("data-errors.delete");
+  const canViewWorkshops = hasPermission("workshops.view");
+  const canViewTeams = hasPermission("teams.view");
+  const canViewStages = hasPermission("stages.view");
   const { menuState, closeMenu, getRowProps } =
     useTableContextMenu<DataErrorRecord>();
 
@@ -87,7 +83,6 @@ export const DataErrorPage: React.FC = () => {
 
   const [rows, setRows] = useState<DataErrorRecord[]>([]);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [recalcLoading, setRecalcLoading] = useState(false);
 
   const [page, setPage] = useState(1);
@@ -181,21 +176,19 @@ export const DataErrorPage: React.FC = () => {
 
   useEffect(() => {
     if (!canView) return;
-    Promise.all([
-      workshopService.listAll(),
-      teamService.listAll(),
-      stageService.listAll(),
-    ])
-      .then(([ws, tm, st]) => {
-        setWorkshops(ws);
-        setTeams(tm);
-        setStages(st);
-      })
-      .catch(() => {});
+    Promise.allSettled([
+      canViewWorkshops ? workshopService.listAll() : Promise.resolve([]),
+      canViewTeams ? teamService.listAll() : Promise.resolve([]),
+      canViewStages ? stageService.listAll() : Promise.resolve([]),
+    ]).then(([wsRes, tmRes, stRes]) => {
+      if (wsRes.status === "fulfilled") setWorkshops(wsRes.value);
+      if (tmRes.status === "fulfilled") setTeams(tmRes.value);
+      if (stRes.status === "fulfilled") setStages(stRes.value);
+    });
 
     fetchRows(1, pageSize, {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canView]);
+  }, [canView, canViewWorkshops, canViewTeams, canViewStages]);
 
   const filteredTeams = useMemo(() => {
     if (!workshopId) return [];
@@ -230,17 +223,24 @@ export const DataErrorPage: React.FC = () => {
   };
 
   const handleRecalculate = () => {
+    if (!dateFrom || !dateTo) {
+      showToast.warning(
+        "Vui lòng chọn Từ ngày và Đến ngày trước khi tính lại SL quy đổi.",
+      );
+      return;
+    }
+    const rangeErr = validateDateRangeLimit(dateFrom, dateTo);
+    if (rangeErr) {
+      showToast.warning(rangeErr);
+      return;
+    }
+
     const filters = buildFilterParams();
-    const hasFilter = Object.keys(filters).length > 0;
     Modal.confirm({
-      title: hasFilter
-        ? "Tính lại SL quy đổi theo bộ lọc"
-        : "Cảnh báo: Tính lại toàn bộ dữ liệu lỗi",
-      content: hasFilter
-        ? "Hệ thống sẽ tính lại số lượng lỗi quy đổi bộ → cái cho các bản ghi khớp bộ lọc hiện tại. Tiếp tục?"
-        : "Bạn chưa chọn bộ lọc nào. Hệ thống sẽ tính lại số lượng lỗi quy đổi cho TOÀN BỘ dữ liệu lỗi lịch sử. Thao tác này có thể mất thời gian, bạn chắc chắn muốn tiếp tục?",
+      title: "Tính lại SL quy đổi theo bộ lọc",
+      content:
+        "Hệ thống sẽ tính lại số lượng lỗi quy đổi bộ → cái cho các bản ghi khớp bộ lọc hiện tại. Tiếp tục?",
       okText: "Thực hiện",
-      okButtonProps: hasFilter ? undefined : { danger: true },
       cancelText: "Huỷ",
       async onOk() {
         setRecalcLoading(true);
@@ -260,53 +260,6 @@ export const DataErrorPage: React.FC = () => {
         }
       },
     });
-  };
-
-  const handleExport = async () => {
-    setExporting(true);
-    try {
-      const allRows = await dataErrorService.listAll({
-        ...buildFilterParams(),
-        per_page: 500,
-      });
-
-      const exportData = allRows.map((r, idx) => ({
-        STT: idx + 1,
-        "Ngày sản xuất": formatDate(r.production_date),
-        Xưởng: r.workshop?.name
-          ? `${r.workshop.name} (${r.workshop.code})`
-          : r.workshop?.code || "",
-        "Tổ/nhóm": r.team?.name
-          ? `${r.team.name} (${r.team.code})`
-          : r.team?.code || "",
-        "Đơn hàng": r.order_no || "",
-        "Mã hàng": r.item_code || "",
-        "SL lỗi": r.error_qty ?? 0,
-        "SL lỗi quy đổi bộ → cái": toNumberOrNull(r.error_qty_converted),
-        "Mã lỗi 1": r.error_code_1 || "",
-        "Công đoạn PS 1": r.error_stage_1 ? stageLabel(r.error_stage_1) : "",
-        "Mã lỗi 2": r.error_code_2 || "",
-        "Công đoạn PS 2": r.error_stage_2 ? stageLabel(r.error_stage_2) : "",
-        "Mã lỗi 3": r.error_code_3 || "",
-        "Công đoạn PS 3": r.error_stage_3 ? stageLabel(r.error_stage_3) : "",
-        Hủy: r.is_scrapped ? "Hủy" : "",
-      }));
-
-      const ws = XLSX.utils.json_to_sheet(exportData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "DataError");
-      XLSX.writeFile(
-        wb,
-        `du-lieu-loi-${dayjs().format("YYYYMMDD-HHmmss")}.xlsx`,
-      );
-    } catch (err) {
-      showToast.error({
-        message: "Xuất Excel thất bại",
-        description: extractQlsxMutationError(err),
-      });
-    } finally {
-      setExporting(false);
-    }
   };
 
   const columns: ColumnsType<DataErrorRecord> = [
@@ -440,13 +393,6 @@ export const DataErrorPage: React.FC = () => {
         icon={<AlertTriangle size={20} />}
         actions={
           <Space wrap>
-            <Button
-              icon={<DownloadOutlined />}
-              loading={exporting}
-              onClick={handleExport}
-            >
-              Xuất Excel
-            </Button>
             {canEdit && (
               <Button
                 icon={<CalculatorOutlined />}
@@ -486,6 +432,7 @@ export const DataErrorPage: React.FC = () => {
             <span className="vg-filter-label">Đơn hàng</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Đơn hàng"
               value={orderNo}
               onChange={(e) => setOrderNo(e.target.value)}
@@ -496,6 +443,7 @@ export const DataErrorPage: React.FC = () => {
             <span className="vg-filter-label">Mã hàng</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Mã hàng"
               value={itemCode}
               onChange={(e) => setItemCode(e.target.value)}

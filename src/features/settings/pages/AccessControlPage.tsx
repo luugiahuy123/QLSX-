@@ -13,10 +13,12 @@ import {
   Spin,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+  DeleteOutlined,
   ReloadOutlined,
   SaveOutlined,
   ThunderboltOutlined,
@@ -30,15 +32,16 @@ import type {
   RbacRoleDto,
   RbacRolePermissionDto,
 } from "@/types/rbac";
+import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
 import { showToast } from "@/utils/toast";
+import { RbacHardDeleteModal } from "../components/RbacHardDeleteModal";
 
 const { Text } = Typography;
 
 const ALL_OPTION_VALUE = "__ALL__";
 
 const CRUD_ACTIONS = ["view", "create", "update", "delete"];
-const DATA_ENTRY_ACTIONS = ["create", "update", "delete"];
 
 const QUICK_GRANT_PRESETS: Array<{
   roleCode: string;
@@ -54,10 +57,11 @@ const QUICK_GRANT_PRESETS: Array<{
   { roleCode: "M-NSTN", moduleCode: "standard-daily-productivities", actions: CRUD_ACTIONS },
   { roleCode: "M-NSCTLAYOUT", moduleCode: "layout-standard-productivities", actions: CRUD_ACTIONS },
   { roleCode: "M-DIENTICHCHUAN", moduleCode: "standard-product-areas", actions: CRUD_ACTIONS },
-  { roleCode: "M-DLNS", moduleCode: "DU_LIEU_NANG_SUAT", actions: DATA_ENTRY_ACTIONS },
-  { roleCode: "M-ERROR", moduleCode: "DU_LIEU_LOI", actions: DATA_ENTRY_ACTIONS },
-  { roleCode: "M-BCNS", moduleCode: "BAO_CAO_NANG_SUAT", actions: "ALL" },
-  { roleCode: "M-TKL", moduleCode: "THONG_KE_LOI", actions: "ALL" },
+  { roleCode: "M-DLNS", moduleCode: "productivity-entries", actions: CRUD_ACTIONS },
+  { roleCode: "M-ERROR", moduleCode: "data-errors", actions: CRUD_ACTIONS },
+  { roleCode: "M-BCNS", moduleCode: "productivity-reports", actions: "ALL" },
+  { roleCode: "M-TKL", moduleCode: "data-errors", actions: ["view"] },
+  { roleCode: "M-TKL", moduleCode: "productivity-entries", actions: ["view"] },
 ];
 
 interface SummaryRow {
@@ -69,10 +73,18 @@ interface SummaryRow {
   moduleName: string;
   moduleCode: string;
   perms: string[];
+  permItems: Array<{ id?: string; label: string }>;
 }
 
 export const AccessControlPage: React.FC = () => {
+  const isSystemAdmin = useAuthStore((s) =>
+    Boolean(s.authorization?.isSystemAdmin || s.authUser?.isSystemAdmin),
+  );
   const [searchParams, setSearchParams] = useSearchParams();
+  const [hardDeleteRpTarget, setHardDeleteRpTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const initialRoleParam = searchParams.get("roleId");
   const initialRoleId = initialRoleParam?.trim()
     ? initialRoleParam.trim()
@@ -468,7 +480,7 @@ export const AccessControlPage: React.FC = () => {
         showToast.warning({
           message: "Không có cặp Role–Module nào khớp",
           description:
-            "Vui lòng tạo đủ 13 Module và 13 Role trước khi phân quyền nhanh.",
+            "Vui lòng tạo đủ Module và Role trước khi phân quyền nhanh.",
         });
         return;
       }
@@ -597,6 +609,7 @@ export const AccessControlPage: React.FC = () => {
           moduleName: m.name,
           moduleCode: m.code,
           perms: [],
+          permItems: [],
         });
       }
     }
@@ -628,6 +641,7 @@ export const AccessControlPage: React.FC = () => {
           moduleName: rp.moduleName || mObj?.name || `Module #${mId}`,
           moduleCode: rp.moduleCode || mObj?.code || "",
           perms: [],
+          permItems: [],
         });
       }
       const entry = map.get(key)!;
@@ -657,6 +671,7 @@ export const AccessControlPage: React.FC = () => {
         `#${rp.permissionId}`;
       if (!entry.perms.includes(label)) {
         entry.perms.push(label);
+        entry.permItems.push({ id: rp.id, label });
       }
     }
     return Array.from(map.values());
@@ -721,12 +736,30 @@ export const AccessControlPage: React.FC = () => {
       title: "Quyền hiệu lực",
       dataIndex: "perms",
       align: "left",
-      render: (perms: string[]) =>
-        perms.length > 0 ? (
+      render: (_: string[], r) =>
+        r.permItems.length > 0 ? (
           <Space wrap size={[4, 4]}>
-            {perms.map((p) => (
-              <Tag color="blue" key={p} style={{ margin: 0 }}>
-                {p}
+            {r.permItems.map((item) => (
+              <Tag color="blue" key={item.id || item.label} style={{ margin: 0 }}>
+                <span>{item.label}</span>
+                {isSystemAdmin && item.id && (
+                  <Tooltip title="Xóa vĩnh viễn">
+                    <DeleteOutlined
+                      style={{
+                        color: "#dc2626",
+                        marginLeft: 6,
+                        cursor: "pointer",
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHardDeleteRpTarget({
+                          id: item.id!,
+                          name: `${r.roleCode || r.roleName} → ${r.moduleCode || r.moduleName}: ${item.label}`,
+                        });
+                      }}
+                    />
+                  </Tooltip>
+                )}
               </Tag>
             ))}
           </Space>
@@ -1036,6 +1069,21 @@ export const AccessControlPage: React.FC = () => {
           </>
         )}
       </Space>
+
+      <RbacHardDeleteModal
+        open={Boolean(hardDeleteRpTarget)}
+        targetName={hardDeleteRpTarget?.name || ""}
+        supportsCascade={false}
+        onExecute={() =>
+          rbacService.hardDeleteRolePermission(hardDeleteRpTarget!.id)
+        }
+        onClose={() => setHardDeleteRpTarget(null)}
+        onSuccess={async () => {
+          if (selectedRoleId !== undefined) {
+            await loadRoleData(selectedRoleId, roles);
+          }
+        }}
+      />
     </Spin>
   );
 };

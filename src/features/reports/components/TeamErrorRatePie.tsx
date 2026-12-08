@@ -8,7 +8,7 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from "recharts";
-import type { DataErrorRecord, ProductivityEntry } from "@/types/models";
+import type { TeamErrorRateItem } from "@/services/errorReportService";
 import {
   DonutCenterLabel,
   ModernTooltip,
@@ -16,57 +16,32 @@ import {
 } from "@/components/charts/ModernChartKit";
 import { createSmartPieLabelRenderer } from "@/components/charts/SmartPieLabel";
 import { CHART_PALETTE, LEGEND_STYLE } from "@/components/charts/chartTheme";
-import {
-  formatQty,
-  getActualQty,
-  getErrorQty,
-} from "../utils/reportQuantityUtils";
+import { formatQty } from "../utils/reportQuantityUtils";
 
-interface RateRowItem {
-  team_id: string;
-  name: string;
-  actual: number;
-  errors: number;
+interface PositiveRateItem extends TeamErrorRateItem {
   value: number;
 }
 
 interface TeamErrorRatePieProps {
-  data: RateRowItem[];
-  errors: DataErrorRecord[];
-  entries: ProductivityEntry[];
+  data: TeamErrorRateItem[];
 }
 
-export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({
-  data,
-  errors,
-  entries,
-}) => {
+export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({ data }) => {
   const { slices, totalErrors, totalActual, overallRate } = useMemo(() => {
-    const positiveSlices = data.filter((d) => d.actual > 0 && d.value > 0);
-    const tErrors =
-      data.length > 0
-        ? data.reduce((acc, r) => acc + r.errors, 0)
-        : errors.reduce(
-            (acc, r) =>
-              acc + getErrorQty(r as unknown as Record<string, unknown>),
-            0,
-          );
-    const tActual =
-      data.length > 0
-        ? data.reduce((acc, r) => acc + r.actual, 0)
-        : entries.reduce(
-            (acc, r) =>
-              acc + getActualQty(r as unknown as Record<string, unknown>),
-            0,
-          );
+    const positiveSlices = data.filter(
+      (d): d is PositiveRateItem =>
+        d.actual > 0 && d.value != null && Number.isFinite(d.value) && d.value > 0,
+    );
+    const tErrors = data.reduce((acc, r) => acc + r.errors, 0);
+    const tActual = data.reduce((acc, r) => acc + r.actual, 0);
 
     return {
       slices: positiveSlices,
       totalErrors: tErrors,
       totalActual: tActual,
-      overallRate: tActual > 0 ? (tErrors / tActual) * 100 : 0,
+      overallRate: tActual > 0 ? (tErrors / tActual) * 100 : null,
     };
-  }, [data, errors, entries]);
+  }, [data]);
 
   const smartLabel = useMemo(
     () =>
@@ -124,13 +99,16 @@ export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({
                     content={({ active, payload }) => (
                       <ModernTooltip
                         active={active}
-                        payload={payload as ReadonlyArray<ChartTooltipPayloadItem<RateRowItem>>}
+                        payload={payload as ReadonlyArray<ChartTooltipPayloadItem<PositiveRateItem>>}
                         titleFormatter={(_, items) => items[0]?.payload?.name ?? ""}
                         rowsFormatter={(items) => {
                           const d = items[0]?.payload;
                           if (!d) return [];
                           return [
-                            { label: "Tỷ lệ", value: `${d.value}%` },
+                            {
+                              label: "Tỷ lệ",
+                              value: d.value != null ? `${d.value}%` : "N/A",
+                            },
                             { label: "Lỗi quy đổi", value: formatQty(d.errors) },
                             { label: "SL quy đổi", value: formatQty(d.actual) },
                           ];
@@ -146,10 +124,10 @@ export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({
                 </PieChart>
               </ResponsiveContainer>
               <DonutCenterLabel
-                value={`${overallRate.toFixed(2)}%`}
+                value={overallRate != null ? `${overallRate.toFixed(2)}%` : "N/A"}
                 subtitle="Toàn xưởng"
                 topPercent="44%"
-                valueColor="#0e6481"
+                valueColor={overallRate != null ? "#0e6481" : "#64748b"}
               />
             </div>
           </Col>
@@ -166,8 +144,8 @@ export const TeamErrorRatePie: React.FC<TeamErrorRatePieProps> = ({
                 />
                 <Statistic
                   title="Tỷ lệ lỗi toàn xưởng"
-                  value={`${overallRate.toFixed(2)}%`}
-                  valueStyle={{ color: "#0e6481" }}
+                  value={overallRate != null ? `${overallRate.toFixed(2)}%` : "N/A"}
+                  valueStyle={{ color: overallRate != null ? "#0e6481" : "#64748b" }}
                 />
               </Space>
             </Card>

@@ -78,6 +78,19 @@ function sanitizeDataErrorPayload(
   };
 }
 
+function sanitizeDataErrorBulkRow(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const {
+    error_type_1: _t1,
+    error_type_2: _t2,
+    error_type_3: _t3,
+    error_qty_converted: _conv,
+    ...rest
+  } = row;
+  return rest;
+}
+
 export const dataErrorService = {
   list(params: DataErrorQueryParams | Record<string, unknown> = {}) {
     return qlsxApiClient.get<
@@ -154,9 +167,12 @@ export const dataErrorService = {
   },
 
   bulkInsert(rows: Record<string, unknown>[] = []) {
+    const cleanRows = Array.isArray(rows)
+      ? rows.map(sanitizeDataErrorBulkRow)
+      : [];
     return qlsxApiClient.post<DataErrorBulkInsertResponse>(
       "/data-errors/bulk-insert",
-      { rows },
+      { rows: cleanRows },
       { timeout: 60000 },
     );
   },

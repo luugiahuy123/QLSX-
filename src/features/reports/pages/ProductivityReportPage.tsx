@@ -11,7 +11,11 @@ import {
 } from "antd";
 import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  DownloadOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { BarChart3 } from "lucide-react";
 import type { Dayjs } from "dayjs";
 import { workshopService } from "@/services/workshopService";
@@ -22,7 +26,12 @@ import {
 } from "@/services/productivityReportService";
 import type { Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractQlsxMutationError } from "@/utils/errors";
+import {
+  extractBlobAxiosErrorMessage,
+  extractQlsxMutationError,
+} from "@/utils/errors";
+import { triggerBlobDownload } from "@/utils/fileDownload";
+import { validateDateRangeLimit } from "@/utils/requestLimits";
 import { PageHeader } from "@/components/common/PageHeader";
 import type {
   ProductivityReportRow,
@@ -45,6 +54,9 @@ function formatInt(num: unknown): string {
 export const ProductivityReportPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canView = hasPermission("productivity-reports.view");
+  const canExport = hasPermission("productivity-reports.export_excel");
+  const canViewWorkshops = hasPermission("workshops.view");
+  const canViewTeams = hasPermission("teams.view");
 
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -55,6 +67,7 @@ export const ProductivityReportPage: React.FC = () => {
   const [searchItem, setSearchItem] = useState("");
 
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [detailRows, setDetailRows] = useState<ProductivityReportRow[]>([]);
   const [teamTotalsRows, setTeamTotalsRows] = useState<TeamTotalsRow[]>([]);
   const [teamDailyRows, setTeamDailyRows] = useState<TeamDailySummaryRow[]>([]);
@@ -67,13 +80,14 @@ export const ProductivityReportPage: React.FC = () => {
 
   useEffect(() => {
     if (!canView) return;
-    Promise.all([workshopService.listAll(), teamService.listAll()])
-      .then(([ws, tm]) => {
-        setWorkshops(ws);
-        setTeams(tm);
-      })
-      .catch(() => {});
-  }, [canView]);
+    Promise.allSettled([
+      canViewWorkshops ? workshopService.listAll() : Promise.resolve([]),
+      canViewTeams ? teamService.listAll() : Promise.resolve([]),
+    ]).then(([wsRes, tmRes]) => {
+      if (wsRes.status === "fulfilled") setWorkshops(wsRes.value);
+      if (tmRes.status === "fulfilled") setTeams(tmRes.value);
+    });
+  }, [canView, canViewWorkshops, canViewTeams]);
 
   const filteredTeams = useMemo(() => {
     if (workshopId === undefined) return teams;
@@ -91,6 +105,11 @@ export const ProductivityReportPage: React.FC = () => {
     if (dFrom.isAfter(dTo)) {
       [dFrom, dTo] = [dTo, dFrom];
       setDateRange([dFrom, dTo]);
+    }
+    const rangeErr = validateDateRangeLimit(dFrom, dTo);
+    if (rangeErr) {
+      showToast.warning(rangeErr);
+      return;
     }
 
     setLoading(true);
@@ -118,6 +137,58 @@ export const ProductivityReportPage: React.FC = () => {
       setLoading(false);
     }
   }, [canView, dateRange, workshopId, teamId, searchItem]);
+
+  const handleExportExcel = useCallback(async () => {
+    if (!canView || !canExport || exporting) return;
+    if (!dateRange || !dateRange[0] || !dateRange[1]) {
+      showToast.warning("Vui lòng chọn khoảng ngày cần xuất báo cáo.");
+      return;
+    }
+
+    let [dFrom, dTo] = dateRange;
+    if (dFrom.isAfter(dTo)) {
+      [dFrom, dTo] = [dTo, dFrom];
+      setDateRange([dFrom, dTo]);
+    }
+    const rangeErr = validateDateRangeLimit(dFrom, dTo);
+    if (rangeErr) {
+      showToast.warning(rangeErr);
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const params: ProductivityReportQueryParams = {
+        date_from: dFrom.format("YYYY-MM-DD"),
+        date_to: dTo.format("YYYY-MM-DD"),
+      };
+      if (workshopId !== undefined) params.workshop_id = workshopId;
+      if (teamId !== undefined) params.team_id = teamId;
+      if (searchItem.trim()) params.item_code = searchItem.trim();
+
+      const { blob, filename } =
+        await productivityReportService.exportExcel(params);
+      triggerBlobDownload(blob, filename);
+      showToast.success("Xuất file Excel thành công.");
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      const description = await extractBlobAxiosErrorMessage(
+        err,
+        status === 403
+          ? "Tài khoản cần quyền productivity-reports.export_excel."
+          : undefined,
+      );
+      showToast.error({
+        message:
+          status === 403
+            ? "Bạn không có quyền xuất báo cáo năng suất"
+            : "Xuất Excel báo cáo năng suất thất bại",
+        description,
+      });
+    } finally {
+      setExporting(false);
+    }
+  }, [canView, canExport, exporting, dateRange, workshopId, teamId, searchItem]);
 
   const columns: ColumnsType<ProductivityReportRow> = [
     {
@@ -262,6 +333,7 @@ export const ProductivityReportPage: React.FC = () => {
             <span className="vg-filter-label">Mã hàng</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Tìm mã hàng..."
               value={searchItem}
               onChange={(e) => {
@@ -286,6 +358,16 @@ export const ProductivityReportPage: React.FC = () => {
           >
             Tải lại
           </Button>
+          {canExport && (
+            <Button
+              icon={<DownloadOutlined />}
+              loading={exporting}
+              disabled={exporting}
+              onClick={handleExportExcel}
+            >
+              Xuất Excel
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -320,7 +402,7 @@ export const ProductivityReportPage: React.FC = () => {
       <TeamKpiComboDonutCard
         title="So sánh Tổng SLSP Năng suất với KPI chuẩn/ngày"
         totalSeriesLabel="Tổng SLSP"
-        kpiSeriesLabel="NS chuẩn/ngày"
+        kpiSeriesLabel="KPI chuẩn (khoảng)"
         collapseAllZeroToPlaceholder={true}
         rows={teamDailyRows.map((r) => ({
           key: r.key,
@@ -332,13 +414,14 @@ export const ProductivityReportPage: React.FC = () => {
           total: r.tong_slsp_nang_suat,
           kpi: r.ns_chuan_ngay,
           kpi_period: r.ns_chuan_khoang,
+          ratio_pct: r.ratio_pct ?? null,
         }))}
       />
 
       <TeamKpiComboDonutCard
         title="So sánh Tổng SLSP Layout với KPI Layout"
         totalSeriesLabel="Tổng SLSP layout"
-        kpiSeriesLabel="NS layout"
+        kpiSeriesLabel="KPI layout (khoảng)"
         collapseAllZeroToPlaceholder={false}
         rows={teamLayoutRows.map((r) => ({
           key: r.key,
@@ -350,6 +433,7 @@ export const ProductivityReportPage: React.FC = () => {
           total: r.tong_slsp_layout,
           kpi: r.ns_chuan_layout,
           kpi_period: r.ns_chuan_khoang,
+          ratio_pct: r.ratio_pct ?? null,
         }))}
       />
     </div>

@@ -38,6 +38,7 @@ export interface KpiSummaryItem {
   total: number;
   kpi: number | null;
   kpi_period: number | null;
+  ratio_pct: number | null;
 }
 
 interface TeamKpiComboDonutCardProps {
@@ -144,22 +145,31 @@ export const TeamKpiComboDonutCard: React.FC<TeamKpiComboDonutCardProps> = ({
   const comboData = useMemo(
     () =>
       rows.map((r) => {
-        const s = r.kpi ?? 0;
+        const ratio =
+          r.ratio_pct != null && Number.isFinite(r.ratio_pct)
+            ? Number(r.ratio_pct.toFixed(2))
+            : null;
         return {
           team_label: r.team_label,
           total: r.total,
-          kpi: s,
-          ratio: s > 0 ? Number(((r.total / s) * 100).toFixed(2)) : null,
+          kpi: r.kpi_period,
+          ratio,
         };
       }),
     [rows],
   );
 
   const donutState = useMemo(() => {
-    const kpi = currentTeam?.kpi_period ?? 0;
-    const total = currentTeam?.total ?? 0;
+    const kpi = currentTeam?.kpi_period ?? null;
+    const rawRatio = currentTeam?.ratio_pct ?? null;
 
-    if (!currentTeam || kpi <= 0) {
+    if (
+      !currentTeam ||
+      kpi == null ||
+      kpi <= 0 ||
+      rawRatio == null ||
+      !Number.isFinite(rawRatio)
+    ) {
       return {
         isPlaceholder: true,
         centerText: "N/A",
@@ -173,7 +183,7 @@ export const TeamKpiComboDonutCard: React.FC<TeamKpiComboDonutCardProps> = ({
       };
     }
 
-    const ratio = (total / kpi) * 100;
+    const ratio = rawRatio;
     const achieved = Math.min(ratio, 100);
     const shortage = Math.max(100 - ratio, 0);
     const over = Math.max(ratio - 100, 0);
@@ -271,9 +281,11 @@ export const TeamKpiComboDonutCard: React.FC<TeamKpiComboDonutCardProps> = ({
                         payload={payload as ReadonlyArray<ChartTooltipPayloadItem>}
                         label={label}
                         valueFormatter={(val, item) =>
-                          item.dataKey === "ratio"
-                            ? `${val ?? 0}%`
-                            : fmtInt(Number(val ?? 0))
+                          val == null
+                            ? "N/A"
+                            : item.dataKey === "ratio"
+                              ? `${val}%`
+                              : fmtInt(Number(val))
                         }
                       />
                     )}

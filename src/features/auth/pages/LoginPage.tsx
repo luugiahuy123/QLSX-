@@ -7,8 +7,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
 import { extractAxiosErrorMessage } from "@/utils/errors";
+import { sanitizeRedirectPath } from "@/utils/redirect";
 import showcaseBgImg from "@/assets/images/2aOboQxMIKKcOF5vPwXKZ5u9fDiwiiZuHtZPpZAm.jpg";
 import logoImg from "@/assets/images/logo-icon.png";
+import { VMesWordmark } from "@/components/common/VMesWordmark";
 import "./LoginPage.css";
 
 interface LoginFormValues {
@@ -54,7 +56,14 @@ export const LoginPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [otpChallenge, resendSeconds]);
 
+  useEffect(() => {
+    return () => {
+      setOtpChallenge(null);
+    };
+  }, []);
+
   const completeAuthenticatedSession = async () => {
+    setOtpChallenge(null);
     await verifyAndLoadSessionAfterLogin();
     const currentUser = useAuthStore.getState().user;
     showToast.success({
@@ -64,11 +73,7 @@ export const LoginPage: React.FC = () => {
         : "Chào mừng bạn quay lại hệ thống Quản lý sản xuất.",
     });
 
-    const rawRedirect = searchParams.get("redirect");
-    const redirectTarget =
-      rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
-        ? rawRedirect
-        : "/";
+    const redirectTarget = sanitizeRedirectPath(searchParams.get("redirect"));
     navigate(redirectTarget, { replace: true });
   };
 
@@ -301,14 +306,7 @@ export const LoginPage: React.FC = () => {
             alt="Vinh Gia Pottery"
             className="vg-auth-brand-logo"
           />
-          <div className="vg-auth-brand-wordmark">
-            <span className="vg-brand-v">V</span>
-            <span className="vg-brand-dash" aria-hidden="true" />
-            <span className="vg-brand-name">MES</span>
-          </div>
-          <div className="vg-auth-brand-sub">
-            MANUFACTURING EXECUTION SYSTEM
-          </div>
+          <VMesWordmark variant="light" size="lg" />
         </div>
 
         {!otpChallenge ? (

@@ -156,6 +156,8 @@ describe("dataErrorService (QLSX Version 21 .NET 8)", () => {
         error_qty: 5,
         error_code_1: "01A",
         error_stage_1: "TRK",
+        error_type_1: "FakeType",
+        error_qty_converted: 999,
         is_scrapped: false,
       },
     ];
@@ -170,12 +172,10 @@ describe("dataErrorService (QLSX Version 21 .NET 8)", () => {
     expect(bulkRes.data.inserted_count).toBe(1);
     expect(recalcRes.data.updated).toBe(100);
 
-    expect(postSpy).toHaveBeenNthCalledWith(
-      1,
-      "/data-errors/bulk-insert",
-      { rows },
-      { timeout: 60000 },
-    );
+    const sentBulkRows = (postSpy.mock.calls[0][1] as { rows: Record<string, unknown>[] }).rows;
+    expect(sentBulkRows[0]).toHaveProperty("__row", 2);
+    expect(sentBulkRows[0]).not.toHaveProperty("error_type_1");
+    expect(sentBulkRows[0]).not.toHaveProperty("error_qty_converted");
     expect(postSpy).toHaveBeenNthCalledWith(
       2,
       "/data-errors/recalculate-converted-qty",

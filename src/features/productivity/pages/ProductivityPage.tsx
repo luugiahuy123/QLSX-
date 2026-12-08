@@ -14,7 +14,6 @@ import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -22,7 +21,6 @@ import {
 } from "@ant-design/icons";
 import { LineChart } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
-import * as XLSX from "xlsx";
 import { workshopService } from "@/services/workshopService";
 import { teamService } from "@/services/teamService";
 import {
@@ -33,6 +31,7 @@ import {
 import type { ProductivityEntry, Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
+import { validateDateRangeLimit } from "@/utils/requestLimits";
 import { PageHeader } from "@/components/common/PageHeader";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
@@ -52,18 +51,14 @@ function fmtInt(v: unknown): string {
   return Math.round(n).toLocaleString("vi-VN");
 }
 
-function toRoundedOrNull(v: unknown): number | null {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.round(n) : null;
-}
-
 export const ProductivityPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canView = hasPermission("productivity-entries.view");
   const canAdd = hasPermission("productivity-entries.create");
   const canEdit = hasPermission("productivity-entries.update");
   const canDelete = hasPermission("productivity-entries.delete");
+  const canViewWorkshops = hasPermission("workshops.view");
+  const canViewTeams = hasPermission("teams.view");
   const { menuState, closeMenu, getRowProps } =
     useTableContextMenu<ProductivityEntry>();
 
@@ -125,13 +120,13 @@ export const ProductivityPage: React.FC = () => {
   }, [dateRange, workshopId, teamId, orderNo, itemCode, createdByName]);
 
   const loadMasterData = useCallback(async () => {
-    const [wsList, teamList] = await Promise.all([
-      workshopService.listAll(),
-      teamService.listAll(),
+    const [wsRes, teamRes] = await Promise.allSettled([
+      canViewWorkshops ? workshopService.listAll() : Promise.resolve([]),
+      canViewTeams ? teamService.listAll() : Promise.resolve([]),
     ]);
-    setWorkshops(wsList);
-    setTeams(teamList);
-  }, []);
+    if (wsRes.status === "fulfilled") setWorkshops(wsRes.value);
+    if (teamRes.status === "fulfilled") setTeams(teamRes.value);
+  }, [canViewWorkshops, canViewTeams]);
 
   const fetchEntries = useCallback(
     async (targetPage = currentPage, targetSize = pageSize) => {
@@ -242,6 +237,13 @@ export const ProductivityPage: React.FC = () => {
 
   const handleSaveAllCalcs = async () => {
     if (!saveAllEnabled || total === 0) return;
+    if (dateRange && dateRange[0] && dateRange[1]) {
+      const rangeErr = validateDateRangeLimit(dateRange[0], dateRange[1]);
+      if (rangeErr) {
+        showToast.warning(rangeErr);
+        return;
+      }
+    }
     setSavingFiltered(true);
     try {
       const { data } = await productivityEntryService.saveCalcsFiltered(
@@ -307,71 +309,6 @@ export const ProductivityPage: React.FC = () => {
         message: "Xoá bản ghi thất bại",
         description: extractQlsxMutationError(err),
       });
-    }
-  };
-
-  const handleExportExcel = () => {
-    if (!dateRange || !dateRange[0] || !dateRange[1]) {
-      showToast.warning("Vui lòng chọn khoảng ngày trước khi xuất Excel.");
-      return;
-    }
-
-    const fromYmd = dateRange[0].format("YYYYMMDD");
-    const toYmd = dateRange[1].format("YYYYMMDD");
-    const wSuffix = workshopId !== undefined ? `-W${workshopId}` : "";
-    const tSuffix = teamId !== undefined ? `-T${teamId}` : "";
-    const baseName = `Nang_suat_${fromYmd}_to_${toYmd}${wSuffix}${tSuffix}`;
-
-    const exportRows = entries.map((r) => {
-      const wsName =
-        r.workshop?.name || workshopMap.get(String(r.workshop_id))?.name || "";
-      const tmName = r.team?.name || teamMap.get(String(r.team_id))?.name || "";
-      return {
-        ID: r.id,
-        Ngày: r.production_date
-          ? dayjs(r.production_date).format("YYYY-MM-DD")
-          : "",
-        Xưởng: wsName,
-        Tổ: tmName,
-        "Đơn hàng": r.order_no || "",
-        "Mã hàng": r.item_code || "",
-        "SL thực tế": Number(r.qty_actual ?? 0),
-        "SL quy đổi bộ → cái": toRoundedOrNull(r.qty_actual_converted),
-        "SL theo SP chuẩn": toRoundedOrNull(r.qty_standard_product),
-        "SL theo SP Layout (hiển thị)": toRoundedOrNull(r.qty_layout_output),
-        "Người tạo": r.created_by_name || "",
-        "Ngày tạo": r.created_at
-          ? dayjs(r.created_at).format("YYYY-MM-DD HH:mm:ss")
-          : "",
-      };
-    });
-
-    try {
-      const ws = XLSX.utils.json_to_sheet(exportRows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Nang_suat");
-      XLSX.writeFile(wb, `${baseName}.xlsx`);
-    } catch {
-      const headers = Object.keys(exportRows[0] || {});
-      const csvLines = [
-        headers.join(","),
-        ...exportRows.map((row) =>
-          headers
-            .map((h) =>
-              `"${String((row as Record<string, unknown>)[h] ?? "").replace(/"/g, '""')}"`,
-            )
-            .join(","),
-        ),
-      ];
-      const blob = new Blob(["\uFEFF" + csvLines.join("\n")], {
-        type: "text/csv;charset=utf-8;",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${baseName}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
     }
   };
 
@@ -485,13 +422,6 @@ export const ProductivityPage: React.FC = () => {
         icon={<LineChart size={20} />}
         actions={
           <Space wrap>
-            <Button
-              icon={<DownloadOutlined />}
-              onClick={handleExportExcel}
-              disabled={!saveAllEnabled || entries.length === 0}
-            >
-              Xuất Excel
-            </Button>
             {canEdit && (
               <Button
                 icon={<CalculatorOutlined />}
@@ -590,6 +520,7 @@ export const ProductivityPage: React.FC = () => {
             <span className="vg-filter-label">Đơn hàng</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Tìm đơn hàng"
               value={orderNo}
               onChange={(e) => setOrderNo(e.target.value)}
@@ -600,6 +531,7 @@ export const ProductivityPage: React.FC = () => {
             <span className="vg-filter-label">Mã hàng</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Tìm mã hàng"
               value={itemCode}
               onChange={(e) => setItemCode(e.target.value)}
@@ -610,6 +542,7 @@ export const ProductivityPage: React.FC = () => {
             <span className="vg-filter-label">Người tạo</span>
             <Input
               allowClear
+              maxLength={100}
               placeholder="Tìm người tạo"
               value={createdByName}
               onChange={(e) => setCreatedByName(e.target.value)}

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Avatar,
   Button,
   Card,
   Col,
@@ -93,23 +92,16 @@ export const UserManagementPage: React.FC = () => {
       key: "displayName",
       align: "left",
       render: (_, r) => (
-        <Space size={10}>
-          <Avatar size={32} style={{ background: "#0e6481", flexShrink: 0 }}>
-            {(r.displayName || r.username || r.employeeCode || "U")
-              .charAt(0)
-              .toUpperCase()}
-          </Avatar>
-          <span
-            style={{
-              fontWeight: 600,
-              color: "#0f172a",
-              whiteSpace: "normal",
-              wordBreak: "break-word",
-            }}
-          >
-            {r.displayName || r.username || "—"}
-          </span>
-        </Space>
+        <span
+          style={{
+            fontWeight: 600,
+            color: "#0f172a",
+            whiteSpace: "normal",
+            wordBreak: "break-word",
+          }}
+        >
+          {r.displayName || r.username || "—"}
+        </span>
       ),
     },
     {

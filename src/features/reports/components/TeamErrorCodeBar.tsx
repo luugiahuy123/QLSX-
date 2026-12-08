@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Card, Empty, Grid } from "antd";
+import { Card, Empty } from "antd";
 import {
   Bar,
   BarChart,
@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { DataErrorRecord, ProductivityEntry, Team } from "@/types/models";
+import type { TeamErrorCodeBarData } from "@/services/errorReportService";
 import {
   ModernTooltip,
   type ChartTooltipPayloadItem,
@@ -21,34 +21,14 @@ import {
   CHART_PALETTE,
   LEGEND_STYLE,
 } from "@/components/charts/chartTheme";
-import { aggregateTeamErrorCodeBar } from "../utils/reportAggregators";
-
-const { useBreakpoint } = Grid;
 
 interface TeamErrorCodeBarProps {
-  errors: DataErrorRecord[];
-  entries: ProductivityEntry[];
-  teams: Team[];
+  data: TeamErrorCodeBarData | null;
 }
 
-export const TeamErrorCodeBar: React.FC<TeamErrorCodeBarProps> = ({
-  errors,
-  entries,
-  teams,
-}) => {
-  const screens = useBreakpoint();
-  const isMobile = screens.md === false;
-
-  const { teams: yTeams, series } = useMemo(
-    () =>
-      aggregateTeamErrorCodeBar(errors, entries, teams, {
-        topN: isMobile ? 8 : 10,
-        maxTypes: isMobile ? 4 : 6,
-        sortBy: "rate",
-        percentDigits: 2,
-      }),
-    [errors, entries, teams, isMobile],
-  );
+export const TeamErrorCodeBar: React.FC<TeamErrorCodeBarProps> = ({ data }) => {
+  const yTeams = data?.teams ?? [];
+  const series = data?.series ?? [];
 
   const chartData = useMemo(
     () =>
@@ -108,7 +88,7 @@ export const TeamErrorCodeBar: React.FC<TeamErrorCodeBarProps> = ({
                     active={active}
                     payload={payload as ReadonlyArray<ChartTooltipPayloadItem>}
                     label={label}
-                    valueFormatter={(v) => `${v ?? 0}%`}
+                    valueFormatter={(v) => (v == null ? "N/A" : `${v}%`)}
                   />
                 )}
               />

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { queryClient } from "@/app/queryClient";
 import { authService } from "@/services/authService";
 import { clearQlsxCsrfToken } from "@/services/api/qlsxApiClient";
 import { purgeLegacyAuthStorage } from "@/services/api/userApiClient";
@@ -282,6 +283,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: () => {
     purgeLegacyAuthStorage();
     clearQlsxCsrfToken();
+    queryClient.clear();
     hydratePromise = null;
     set({
       isAuthenticated: false,

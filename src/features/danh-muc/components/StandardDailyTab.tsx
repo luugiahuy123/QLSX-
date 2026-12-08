@@ -12,7 +12,6 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
-  DownloadOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -25,7 +24,6 @@ import { useAuthStore } from "@/stores/authStore";
 import { extractQlsxMutationError } from "@/utils/errors";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-import { exportToExcel, toExportNumber } from "@/utils/exportExcel";
 
 function formatNumber(val: unknown, digits = 4): string {
   if (val === null || val === undefined || val === "") return "—";
@@ -41,6 +39,7 @@ export const StandardDailyTab: React.FC = () => {
     useTableContextMenu<StandardDailyProductivity>();
   const canEdit = hasPermission("standard-daily-productivities.update");
   const canDelete = hasPermission("standard-daily-productivities.delete");
+  const canViewTeams = hasPermission("teams.view");
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -60,7 +59,7 @@ export const StandardDailyTab: React.FC = () => {
     try {
       const [list, teamList] = await Promise.all([
         standardDailyProductivityService.listAll(),
-        teamService.listAll(),
+        canViewTeams ? teamService.listAll().catch(() => []) : Promise.resolve([]),
       ]);
       const teamMap = new Map<string, Team>(
         teamList.map((t) => [String(t.id), t]),
@@ -80,7 +79,7 @@ export const StandardDailyTab: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canViewTeams]);
 
   useEffect(() => {
     loadData();
@@ -131,6 +130,14 @@ export const StandardDailyTab: React.FC = () => {
       showToast.warning("Vui lòng chọn tổ.");
       return;
     }
+    if (
+      values.std_qty !== null &&
+      values.std_qty !== undefined &&
+      Number(values.std_qty) < 0
+    ) {
+      showToast.warning("Số lượng chuẩn không được âm.");
+      return;
+    }
     setSubmitting(true);
     try {
       await standardDailyProductivityService.upsert({
@@ -170,39 +177,6 @@ export const StandardDailyTab: React.FC = () => {
           });
         }
       },
-    });
-  };
-
-  const handleExportExcel = () => {
-    exportToExcel({
-      rows,
-      sheetName: "NS nhan cong",
-      fileNamePrefix: "DanhMuc_NangSuatNhanCong",
-      columns: [
-        { header: "STT", width: 8, value: (_, i) => i + 1 },
-        {
-          header: "Tổ",
-          width: 28,
-          value: (r) =>
-            r.team?.name ? `${r.team.name} (${r.team.code})` : r.team_id,
-        },
-        {
-          header: "Số lượng chuẩn",
-          width: 18,
-          value: (r) => toExportNumber(r.std_qty),
-        },
-        {
-          header: "Người cập nhật",
-          width: 22,
-          value: (r) => r.updated_by || "",
-        },
-        {
-          header: "Cập nhật lúc",
-          width: 18,
-          value: (r) =>
-            r.updated_at ? dayjs(r.updated_at).format("DD/MM/YYYY HH:mm") : "",
-        },
-      ],
     });
   };
 
@@ -268,13 +242,6 @@ export const StandardDailyTab: React.FC = () => {
         <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
             Tải lại
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={handleExportExcel}
-            disabled={rows.length === 0}
-          >
-            Xuất Excel
           </Button>
         </Space>
         {canAdd && (
@@ -362,6 +329,7 @@ export const StandardDailyTab: React.FC = () => {
           </Form.Item>
           <Form.Item name="std_qty" label="Số lượng chuẩn">
             <InputNumber
+              min={0}
               precision={4}
               step={0.0001}
               style={{ width: "100%" }}

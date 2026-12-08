@@ -74,64 +74,6 @@
   filter: saturate(1.42) contrast(1.06) drop-shadow(0 3px 8px rgba(217, 56, 20, 0.18));
 }
 
-.vg-auth-brand-wordmark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  font-family: "Exo 2", "Be Vietnam Pro", sans-serif;
-  line-height: 1;
-  margin-top: 2px;
-}
-
-.vg-brand-v {
-  display: inline-block;
-  font-size: 42px;
-  font-weight: 900;
-  font-style: italic;
-  padding-right: 4px;
-  background: linear-gradient(135deg, #ff7b1a 0%, #f04416 55%, #cf240c 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 3px 6px rgba(232, 65, 24, 0.22));
-  transform: skewX(-6deg);
-}
-
-.vg-brand-dash {
-  display: inline-block;
-  width: 12px;
-  height: 5px;
-  background: linear-gradient(180deg, #1b4f9c 0%, #0b2d63 100%);
-  transform: skewX(-18deg);
-  border-radius: 1.5px;
-  margin: 2px 3px 0 1px;
-}
-
-.vg-brand-name {
-  display: inline-block;
-  font-size: 37px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.03em;
-  padding-right: 5px;
-  background: linear-gradient(180deg, #1c53a3 0%, #0e346e 60%, #082047 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 2px 5px rgba(12, 53, 112, 0.2));
-  transform: skewX(-6deg);
-}
-
-.vg-auth-brand-sub {
-  margin-top: 7px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  color: #475569;
-  text-transform: uppercase;
-}
-
 /* Greeting Section */
 .vg-auth-greeting {
   text-align: center;

@@ -13,24 +13,29 @@ import { showToast } from "@/utils/toast";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
+  HistoryOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import { standardCoefficientService } from "@/services/standardCoefficientService";
 import { productivityEntryService } from "@/services/productivityEntryService";
 import type { StandardCoefficient } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractQlsxMutationError } from "@/utils/errors";
+import {
+  extractBlobAxiosErrorMessage,
+  extractQlsxMutationError,
+} from "@/utils/errors";
+import { triggerBlobDownload } from "@/utils/fileDownload";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
-
-interface MissingCodeRow {
-  item_code: string;
-  count: number;
-}
+import { CoefficientImportModal } from "./CoefficientImportModal";
+import { CoefficientHistoryModal } from "./CoefficientHistoryModal";
+import { MissingCoefficientsModal } from "@/features/productivity/components/MissingCoefficientsModal";
 
 function formatCoef(val: unknown): string {
   const n = Number(val);
@@ -38,57 +43,9 @@ function formatCoef(val: unknown): string {
   return n.toFixed(4).replace(/\.?0+$/, "");
 }
 
-function normalizeList(raw: unknown): Record<string, unknown>[] {
-  if (Array.isArray(raw)) return raw as Record<string, unknown>[];
-  if (raw && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    if (Array.isArray(obj.data)) return obj.data as Record<string, unknown>[];
-    if (
-      obj.data &&
-      typeof obj.data === "object" &&
-      Array.isArray((obj.data as Record<string, unknown>).data)
-    ) {
-      return (obj.data as Record<string, unknown>).data as Record<
-        string,
-        unknown
-      >[];
-    }
-    if (Array.isArray(obj.items)) return obj.items as Record<string, unknown>[];
-    if (Array.isArray(obj.rows)) return obj.rows as Record<string, unknown>[];
-  }
-  return [];
-}
-
-function extractItemCode(row: Record<string, unknown>): string {
-  const keys = [
-    "item_code",
-    "itemCode",
-    "code",
-    "item",
-    "itemcode",
-    "product_code",
-    "productCode",
-  ];
-  for (const k of keys) {
-    const v = row[k];
-    if (v != null && String(v).trim() !== "") {
-      return String(v).trim().toUpperCase();
-    }
-  }
-  const nested = row.item as Record<string, unknown> | undefined;
-  if (nested && typeof nested === "object") {
-    for (const k of ["code", "item_code", "itemCode"]) {
-      const v = nested[k];
-      if (v != null && String(v).trim() !== "") {
-        return String(v).trim().toUpperCase();
-      }
-    }
-  }
-  return "";
-}
-
 export const HeSoChuanTab: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canView = hasPermission("standard-coefficients.view");
   const canAdd = hasPermission("standard-coefficients.create");
   const canEdit = hasPermission("standard-coefficients.update");
   const canDelete = hasPermission("standard-coefficients.delete");
@@ -98,6 +55,7 @@ export const HeSoChuanTab: React.FC = () => {
   const { menuState, closeMenu, getRowProps } =
     useTableContextMenu<StandardCoefficient>();
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [rows, setRows] = useState<StandardCoefficient[]>([]);
   const [keyword, setKeyword] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -107,60 +65,22 @@ export const HeSoChuanTab: React.FC = () => {
   const [editing, setEditing] = useState<StandardCoefficient | null>(null);
   const [form] = Form.useForm<{ item_code: string; coefficient: number }>();
 
-  const [missingList, setMissingList] = useState<MissingCodeRow[]>([]);
-  const [missingLoading, setMissingLoading] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<StandardCoefficient | null>(
+    null,
+  );
+
+  const [missingCount, setMissingCount] = useState(0);
   const [missingModalOpen, setMissingModalOpen] = useState(false);
-  const [missingFilter, setMissingFilter] = useState("");
-  const [missingPage, setMissingPage] = useState(1);
 
-  const checkMissing = useCallback(async (openModal = false) => {
-    if (!canViewEntries) {
-      if (openModal) {
-        showToast.warning({
-          message: "Không thể đối chiếu mã thiếu",
-          description:
-            "Cần quyền xem dữ liệu năng suất (productivity-entries.view) để đối chiếu mã thiếu.",
-        });
-      }
-      return;
-    }
-    setMissingLoading(true);
+  const refreshMissingCount = useCallback(async () => {
+    if (!canViewEntries) return;
     try {
-      const [entriesRes, stdList] = await Promise.all([
-        productivityEntryService.list(),
-        standardCoefficientService.listAll(),
-      ]);
-      const entries = normalizeList(entriesRes.data);
-      const existingSet = new Set(
-        stdList.map((s) => String(s.item_code ?? "").trim().toUpperCase()),
-      );
-
-      const counts = new Map<string, number>();
-      for (const e of entries) {
-        const code = extractItemCode(e);
-        if (!code || existingSet.has(code)) continue;
-        counts.set(code, (counts.get(code) ?? 0) + 1);
-      }
-
-      const list: MissingCodeRow[] = Array.from(counts.entries())
-        .map(([item_code, count]) => ({ item_code, count }))
-        .sort((a, b) =>
-          a.item_code.localeCompare(b.item_code, "vi", { numeric: true }),
-        );
-
-      setMissingList(list);
-      if (openModal) {
-        setMissingModalOpen(true);
-      }
-    } catch (err) {
-      if (openModal) {
-        showToast.error({
-          message: "Không thể kiểm tra danh sách mã thiếu",
-          description: extractQlsxMutationError(err),
-        });
-      }
-    } finally {
-      setMissingLoading(false);
+      const res = await productivityEntryService.getIssues();
+      setMissingCount(res.missing_standard.length);
+    } catch {
+      // Giữ nguyên badge; khi mở modal sẽ gọi lại và hiển thị lỗi rõ ràng nếu có.
     }
   }, [canViewEntries]);
 
@@ -188,8 +108,8 @@ export const HeSoChuanTab: React.FC = () => {
 
   useEffect(() => {
     loadData();
-    checkMissing(false);
-  }, [loadData, checkMissing]);
+    void refreshMissingCount();
+  }, [loadData, refreshMissingCount]);
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -201,11 +121,49 @@ export const HeSoChuanTab: React.FC = () => {
     );
   }, [rows, keyword]);
 
-  const filteredMissing = useMemo(() => {
-    const q = missingFilter.trim().toLowerCase();
-    if (!q) return missingList;
-    return missingList.filter((m) => m.item_code.toLowerCase().includes(q));
-  }, [missingList, missingFilter]);
+  const handleDownloadTemplate = async () => {
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
+    try {
+      const { blob, filename } =
+        await standardCoefficientService.downloadImportTemplate();
+      triggerBlobDownload(blob, filename);
+      showToast.success("Đã tải file Excel mẫu hệ số chuẩn.");
+    } catch (err) {
+      const msg = await extractBlobAxiosErrorMessage(
+        err,
+        "Không thể tải file Excel mẫu.",
+      );
+      showToast.error({
+        message: "Tải file mẫu thất bại",
+        description: msg,
+      });
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
+
+  const openGlobalHistory = () => {
+    setHistoryTarget(null);
+    setHistoryOpen(true);
+  };
+
+  const openRowHistory = (record: StandardCoefficient) => {
+    setHistoryTarget(record);
+    setHistoryOpen(true);
+  };
+
+  const openMissingModal = () => {
+    if (!canViewEntries) {
+      showToast.warning({
+        message: "Không thể đối chiếu mã thiếu",
+        description:
+          "Cần quyền xem dữ liệu năng suất (productivity-entries.view) để đối chiếu mã thiếu.",
+      });
+      return;
+    }
+    setMissingModalOpen(true);
+  };
 
   const openCreate = () => {
     if (!canAdd) {
@@ -251,7 +209,7 @@ export const HeSoChuanTab: React.FC = () => {
       }
       setModalOpen(false);
       await loadData();
-      await checkMissing(false);
+      await refreshMissingCount();
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
@@ -281,7 +239,7 @@ export const HeSoChuanTab: React.FC = () => {
       if (beforeCount === 1 && currentPage > 1) {
         setCurrentPage((p) => p - 1);
       }
-      await checkMissing(false);
+      await refreshMissingCount();
     } catch (err) {
       showToast.error({
         message: "Xoá hệ số chuẩn thất bại",
@@ -323,7 +281,12 @@ export const HeSoChuanTab: React.FC = () => {
     <div>
       <div
         className="vg-filter-bar"
-        style={{ justifyContent: "space-between", marginBottom: 14 }}
+        style={{
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+          marginBottom: 14,
+        }}
       >
         <Space wrap>
           <Input
@@ -343,19 +306,38 @@ export const HeSoChuanTab: React.FC = () => {
         </Space>
 
         <Space wrap>
-          <Badge count={missingList.length} overflowCount={999}>
+          <Badge count={missingCount} overflowCount={99999}>
             <Button
               icon={<ExclamationCircleOutlined />}
-              loading={missingLoading}
-              onClick={() => checkMissing(true)}
+              onClick={openMissingModal}
             >
               Danh sách mã thiếu
             </Button>
           </Badge>
-          {canAdd && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              Thêm hệ số chuẩn
+          {canView && (
+            <Button icon={<HistoryOutlined />} onClick={openGlobalHistory}>
+              Lịch sử thay đổi
             </Button>
+          )}
+          {canAdd && (
+            <>
+              <Button
+                icon={<DownloadOutlined />}
+                onClick={handleDownloadTemplate}
+                loading={downloadingTemplate}
+              >
+                Tải file mẫu
+              </Button>
+              <Button
+                icon={<UploadOutlined />}
+                onClick={() => setImportOpen(true)}
+              >
+                Import Excel
+              </Button>
+              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                Thêm hệ số chuẩn
+              </Button>
+            </>
           )}
         </Space>
       </div>
@@ -384,6 +366,16 @@ export const HeSoChuanTab: React.FC = () => {
         state={menuState}
         onClose={closeMenu}
         items={(record) => [
+          ...(canView
+            ? [
+                {
+                  key: "history",
+                  label: "Lịch sử thay đổi",
+                  icon: <HistoryOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openRowHistory(record),
+                },
+              ]
+            : []),
           ...(canEdit
             ? [
                 {
@@ -447,55 +439,41 @@ export const HeSoChuanTab: React.FC = () => {
         </Form>
       </Modal>
 
-      <Modal
-        title="Danh sách mã hàng thiếu hệ số chuẩn"
+      <CoefficientImportModal
+        open={importOpen}
+        title="Import Excel — Hệ số chuẩn"
+        description="Tải file mẫu, nhập danh sách mã hàng và hệ số chuẩn. Hệ thống không ghi đè các mã hàng đã tồn tại."
+        onCancel={() => setImportOpen(false)}
+        onDownloadTemplate={() =>
+          standardCoefficientService.downloadImportTemplate()
+        }
+        onImport={(file) => standardCoefficientService.importExcel(file)}
+        onSuccess={async () => {
+          await loadData();
+          await refreshMissingCount();
+        }}
+      />
+
+      <CoefficientHistoryModal
+        open={historyOpen}
+        title={
+          historyTarget
+            ? `Lịch sử thay đổi hệ số chuẩn — ${historyTarget.item_code}`
+            : "Lịch sử thay đổi hệ số chuẩn"
+        }
+        coefficientType="standard"
+        lockedCoefficientId={historyTarget?.id}
+        lockedItemCode={historyTarget?.item_code}
+        onCancel={() => setHistoryOpen(false)}
+        fetchHistory={(params) => standardCoefficientService.getHistory(params)}
+      />
+
+      <MissingCoefficientsModal
         open={missingModalOpen}
         onCancel={() => setMissingModalOpen(false)}
-        footer={null}
-        width={720}
-        destroyOnClose
-      >
-        <Input
-          allowClear
-          prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-          placeholder="Tìm mã…"
-          value={missingFilter}
-          onChange={(e) => {
-            setMissingFilter(e.target.value);
-            setMissingPage(1);
-          }}
-          style={{ marginBottom: 12 }}
-        />
-        <Table<MissingCodeRow>
-          rowKey="item_code"
-          size="small"
-          bordered
-          dataSource={filteredMissing}
-          pagination={{
-            current: missingPage,
-            pageSize: 10,
-            showSizeChanger: false,
-            onChange: (p) => setMissingPage(p),
-          }}
-          columns={[
-            {
-              title: "STT",
-              key: "stt",
-              width: 70,
-              align: "center",
-              render: (_, __, idx) => (missingPage - 1) * 10 + idx + 1,
-            },
-            { title: "Mã hàng", dataIndex: "item_code", key: "item_code", align: "center" },
-            {
-              title: "Số lần xuất hiện (Năng suất)",
-              dataIndex: "count",
-              key: "count",
-              width: 220,
-              align: "center",
-            },
-          ]}
-        />
-      </Modal>
+        defaultTab="missing_standard"
+        onDataLoaded={(res) => setMissingCount(res.missing_standard.length)}
+      />
     </div>
   );
 };

@@ -1,6 +1,10 @@
 import qlsxApiClient from "./api/qlsxApiClient";
 import type { PaginatedResponse, ProductivityEntry } from "@/types/models";
 import {
+  extractFilenameFromContentDisposition,
+  getContentDispositionHeader,
+} from "@/utils/fileDownload";
+import {
   MAX_BULK_INSERT_BATCH_SIZE,
   MAX_PAGE_SIZE,
 } from "@/utils/requestLimits";
@@ -93,6 +97,7 @@ export interface ProductivityIssueItem {
 
 export interface ProductivityIssuesResponse {
   missing_standard: ProductivityIssueItem[];
+  missing_layout: ProductivityIssueItem[];
   layout_issues: ProductivityIssueItem[];
 }
 
@@ -184,6 +189,37 @@ function sanitizeBulkRow(
   return out;
 }
 
+function normalizeIssueList(raw: unknown): ProductivityIssueItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item): ProductivityIssueItem | null => {
+      if (typeof item === "string") {
+        const code = item.trim();
+        return code ? { item_code: code } : null;
+      }
+      if (item && typeof item === "object") {
+        return item as ProductivityIssueItem;
+      }
+      return null;
+    })
+    .filter((item): item is ProductivityIssueItem => item !== null);
+}
+
+function buildProductivityFilterQuery(
+  params: SaveCalcsFilteredPayload | Record<string, unknown> = {},
+): Record<string, unknown> {
+  const query: Record<string, unknown> = {};
+  const p = params as SaveCalcsFilteredPayload;
+  if (p.date_from) query.date_from = p.date_from;
+  if (p.date_to) query.date_to = p.date_to;
+  if (p.workshop_id) query.workshop_id = p.workshop_id;
+  if (p.team_id) query.team_id = p.team_id;
+  if (p.order_no) query.order_no = p.order_no;
+  if (p.item_code) query.item_code = p.item_code;
+  if (p.created_by_name) query.created_by_name = p.created_by_name;
+  return query;
+}
+
 export const productivityEntryService = {
   list(params: ProductivityEntryQueryParams | Record<string, unknown> = {}) {
     const cleanParams = { ...params } as Record<string, unknown>;
@@ -214,15 +250,35 @@ export const productivityEntryService = {
   ): Promise<ProductivityIssuesResponse> {
     const { data } = await qlsxApiClient.get<
       Partial<ProductivityIssuesResponse> | undefined
-    >("/productivity-entries/issues", { params });
+    >("/productivity-entries/issues", {
+      params: buildProductivityFilterQuery(params),
+      timeout: 120000,
+    });
     return {
-      missing_standard: Array.isArray(data?.missing_standard)
-        ? data.missing_standard
-        : [],
-      layout_issues: Array.isArray(data?.layout_issues)
-        ? data.layout_issues
-        : [],
+      missing_standard: normalizeIssueList(data?.missing_standard),
+      missing_layout: normalizeIssueList(data?.missing_layout),
+      layout_issues: normalizeIssueList(data?.layout_issues),
     };
+  },
+
+  async exportExcel(
+    params: SaveCalcsFilteredPayload = {},
+  ): Promise<{ blob: Blob; filename: string }> {
+    const query = buildProductivityFilterQuery(params);
+    const res = await qlsxApiClient.get<Blob>("/productivity-entries/export", {
+      params: query,
+      responseType: "blob",
+      timeout: 120000,
+    });
+    const fallback =
+      params.date_from && params.date_to
+        ? `BaoCaoChiTietNangSuat_${params.date_from}_${params.date_to}.xlsx`
+        : "BaoCaoChiTietNangSuat.xlsx";
+    const filename = extractFilenameFromContentDisposition(
+      getContentDispositionHeader(res.headers),
+      fallback,
+    );
+    return { blob: res.data, filename };
   },
 
   async getById(id: string): Promise<ProductivityEntry> {

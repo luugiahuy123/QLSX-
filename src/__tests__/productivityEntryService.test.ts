@@ -26,6 +26,7 @@ describe("productivityEntryService (QLSX Version 22A .NET 8)", () => {
       .mockResolvedValueOnce({
         data: {
           missing_standard: [{ item_code: "66-39600-S3-30" }],
+          missing_layout: [{ item_code: "66-39600-S3-31" }],
           layout_issues: [{ item_code: "66-39600-S3-30", layout_key11: "66-39600-S3" }],
         },
       } as never)
@@ -53,6 +54,7 @@ describe("productivityEntryService (QLSX Version 22A .NET 8)", () => {
 
     expect((listRes.data as { total: number }).total).toBe(100);
     expect(issuesRes.missing_standard).toHaveLength(1);
+    expect(issuesRes.missing_layout).toHaveLength(1);
     expect(issuesRes.layout_issues).toHaveLength(1);
     expect(single).toEqual({ id: entryId });
 
@@ -75,6 +77,7 @@ describe("productivityEntryService (QLSX Version 22A .NET 8)", () => {
         date_to: "2026-12-05",
         workshop_id: workshopId,
       },
+      timeout: 120000,
     });
     expect(getSpy).toHaveBeenNthCalledWith(
       3,
@@ -208,5 +211,42 @@ describe("productivityEntryService (QLSX Version 22A .NET 8)", () => {
       },
       { timeout: 120000 },
     );
+  });
+
+  it("exports productivity entries via GET /productivity-entries/export as blob without pagination", async () => {
+    const blob = new Blob(["excel"]);
+    const getSpy = vi.spyOn(qlsxApiClient, "get").mockResolvedValue({
+      data: blob,
+      headers: {
+        "content-disposition":
+          "attachment; filename*=UTF-8''BaoCaoNangSuat_2026-12-01.xlsx",
+      },
+    } as never);
+
+    const res = await productivityEntryService.exportExcel({
+      date_from: "2026-12-01",
+      date_to: "2026-12-08",
+      workshop_id: workshopId,
+      team_id: teamId,
+      order_no: "DH001",
+      item_code: "66-39600-S3-30",
+      created_by_name: "Nguyễn Văn A",
+    });
+
+    expect(res.blob).toBe(blob);
+    expect(res.filename).toBe("BaoCaoNangSuat_2026-12-01.xlsx");
+    expect(getSpy).toHaveBeenCalledWith("/productivity-entries/export", {
+      params: {
+        date_from: "2026-12-01",
+        date_to: "2026-12-08",
+        workshop_id: workshopId,
+        team_id: teamId,
+        order_no: "DH001",
+        item_code: "66-39600-S3-30",
+        created_by_name: "Nguyễn Văn A",
+      },
+      responseType: "blob",
+      timeout: 120000,
+    });
   });
 });

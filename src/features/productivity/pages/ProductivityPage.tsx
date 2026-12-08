@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Badge,
   Button,
   Card,
   DatePicker,
@@ -15,6 +16,8 @@ import {
   CalculatorOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
+  FileExcelOutlined,
   PlusOutlined,
   ReloadOutlined,
   UploadOutlined,
@@ -30,7 +33,11 @@ import {
 } from "@/services/productivityEntryService";
 import type { ProductivityEntry, Team, Workshop } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractQlsxMutationError } from "@/utils/errors";
+import {
+  extractBlobAxiosErrorMessage,
+  extractQlsxMutationError,
+} from "@/utils/errors";
+import { triggerBlobDownload } from "@/utils/fileDownload";
 import { validateDateRangeLimit } from "@/utils/requestLimits";
 import { PageHeader } from "@/components/common/PageHeader";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
@@ -39,6 +46,7 @@ import {
   ProductivityIssuesPanel,
   type ProductivityIssueRow,
 } from "../components/ProductivityIssuesPanel";
+import { MissingCoefficientsModal } from "../components/MissingCoefficientsModal";
 import { ProductivityModal } from "../components/ProductivityModal";
 import { ImportExcelModal } from "../components/ImportExcelModal";
 
@@ -57,6 +65,7 @@ export const ProductivityPage: React.FC = () => {
   const canAdd = hasPermission("productivity-entries.create");
   const canEdit = hasPermission("productivity-entries.update");
   const canDelete = hasPermission("productivity-entries.delete");
+  const canExport = hasPermission("productivity-entries.export_excel");
   const canViewWorkshops = hasPermission("workshops.view");
   const canViewTeams = hasPermission("teams.view");
   const { menuState, closeMenu, getRowProps } =
@@ -79,11 +88,17 @@ export const ProductivityPage: React.FC = () => {
   const [stdMissingList, setStdMissingList] = useState<ProductivityIssueRow[]>(
     [],
   );
+  const [missingLayoutList, setMissingLayoutList] = useState<
+    ProductivityIssueRow[]
+  >([]);
   const [layoutIssueList, setLayoutIssueList] = useState<ProductivityIssueRow[]>(
     [],
   );
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const [issuesModalOpen, setIssuesModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [savingFiltered, setSavingFiltered] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -140,12 +155,29 @@ export const ProductivityPage: React.FC = () => {
           per_page: targetSize,
         };
 
-        const [listRes, issuesRes] = await Promise.all([
+        const [listResult, issuesResult] = await Promise.allSettled([
           productivityEntryService.list(queryParams),
-          productivityEntryService
-            .getIssues(filters)
-            .catch(() => ({ missing_standard: [], layout_issues: [] })),
+          productivityEntryService.getIssues(filters),
         ]);
+
+        if (listResult.status === "rejected") {
+          throw listResult.reason;
+        }
+        const listRes = listResult.value;
+
+        if (issuesResult.status === "fulfilled") {
+          setStdMissingList(issuesResult.value.missing_standard);
+          setMissingLayoutList(issuesResult.value.missing_layout);
+          setLayoutIssueList(issuesResult.value.layout_issues);
+          setIssuesError(null);
+        } else {
+          setIssuesError(
+            extractQlsxMutationError(
+              issuesResult.reason,
+              "Không thể kiểm tra danh sách mã hàng thiếu.",
+            ),
+          );
+        }
 
         const payload = listRes.data;
         if (Array.isArray(payload)) {
@@ -175,9 +207,6 @@ export const ProductivityPage: React.FC = () => {
           setTotal(totalVal);
           setCurrentPage(currentVal);
         }
-
-        setStdMissingList(issuesRes.missing_standard);
-        setLayoutIssueList(issuesRes.layout_issues);
       } catch (err) {
         showToast.error({
           message: "Không thể tải dữ liệu năng suất",
@@ -234,6 +263,38 @@ export const ProductivityPage: React.FC = () => {
   };
 
   const saveAllEnabled = Boolean(dateRange && dateRange[0] && dateRange[1]);
+
+  const handleExportExcel = async () => {
+    if (!canView || !canExport || exporting) return;
+    if (!dateRange || !dateRange[0] || !dateRange[1]) {
+      showToast.warning("Vui lòng chọn khoảng ngày để xuất Excel.");
+      return;
+    }
+    const rangeErr = validateDateRangeLimit(dateRange[0], dateRange[1]);
+    if (rangeErr) {
+      showToast.warning(rangeErr);
+      return;
+    }
+    setExporting(true);
+    try {
+      const { blob, filename } = await productivityEntryService.exportExcel(
+        buildFilterParams(),
+      );
+      triggerBlobDownload(blob, filename);
+      showToast.success("Xuất file Excel dữ liệu năng suất thành công.");
+    } catch (err) {
+      const msg = await extractBlobAxiosErrorMessage(
+        err,
+        "Xuất Excel dữ liệu năng suất thất bại.",
+      );
+      showToast.error({
+        message: "Xuất Excel thất bại",
+        description: msg,
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleSaveAllCalcs = async () => {
     if (!saveAllEnabled || total === 0) return;
@@ -422,6 +483,31 @@ export const ProductivityPage: React.FC = () => {
         icon={<LineChart size={20} />}
         actions={
           <Space wrap>
+            <Badge
+              count={
+                stdMissingList.length +
+                missingLayoutList.length +
+                layoutIssueList.length
+              }
+              overflowCount={99999}
+            >
+              <Button
+                icon={<ExclamationCircleOutlined />}
+                onClick={() => setIssuesModalOpen(true)}
+              >
+                Kiểm tra mã thiếu
+              </Button>
+            </Badge>
+            {canExport && (
+              <Button
+                icon={<FileExcelOutlined />}
+                loading={exporting}
+                disabled={exporting}
+                onClick={handleExportExcel}
+              >
+                {exporting ? "Đang xuất Excel..." : "Xuất Excel"}
+              </Button>
+            )}
             {canEdit && (
               <Button
                 icon={<CalculatorOutlined />}
@@ -561,7 +647,11 @@ export const ProductivityPage: React.FC = () => {
 
       <ProductivityIssuesPanel
         stdMissingList={stdMissingList}
+        missingLayoutList={missingLayoutList}
         layoutIssueList={layoutIssueList}
+        issuesError={issuesError}
+        onOpenModal={() => setIssuesModalOpen(true)}
+        onRetry={() => void fetchEntries(currentPage, pageSize)}
       />
 
       <Card className="vg-card" styles={{ body: { padding: 12 } }}>
@@ -644,6 +734,18 @@ export const ProductivityPage: React.FC = () => {
         onSuccess={() => {
           setImportOpen(false);
           fetchEntries(1, pageSize);
+        }}
+      />
+
+      <MissingCoefficientsModal
+        open={issuesModalOpen}
+        onCancel={() => setIssuesModalOpen(false)}
+        filters={buildFilterParams()}
+        onDataLoaded={(res) => {
+          setStdMissingList(res.missing_standard);
+          setMissingLayoutList(res.missing_layout);
+          setLayoutIssueList(res.layout_issues);
+          setIssuesError(null);
         }}
       />
     </div>

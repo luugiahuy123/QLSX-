@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Badge,
   Button,
   Col,
   Divider,
@@ -18,12 +19,16 @@ import type { ColumnsType } from "antd/es/table";
 import {
   CalculatorOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
+  HistoryOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
   SyncOutlined,
   ThunderboltOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import {
   layoutCoefficientService,
@@ -31,13 +36,21 @@ import {
   type GenerateFromSPreviewResponse,
   type LayoutCoefficientRequest,
 } from "@/services/layoutCoefficientService";
+import { productivityEntryService } from "@/services/productivityEntryService";
 import { standardProductAreaService } from "@/services/standardProductAreaService";
 import type { LayoutCoefficient } from "@/types/models";
 import { useAuthStore } from "@/stores/authStore";
-import { extractQlsxMutationError } from "@/utils/errors";
+import {
+  extractBlobAxiosErrorMessage,
+  extractQlsxMutationError,
+} from "@/utils/errors";
+import { triggerBlobDownload } from "@/utils/fileDownload";
 import { TableContextMenu } from "@/components/common/TableContextMenu";
 import { useTableContextMenu } from "@/hooks/useTableContextMenu";
 import { canEditLayoutDimensions } from "../utils/layoutCoeffRules";
+import { CoefficientImportModal } from "./CoefficientImportModal";
+import { CoefficientHistoryModal } from "./CoefficientHistoryModal";
+import { MissingCoefficientsModal } from "@/features/productivity/components/MissingCoefficientsModal";
 
 const { Title, Text } = Typography;
 
@@ -86,6 +99,7 @@ export const LayoutCoeffTab: React.FC = () => {
   const canAdd = hasPermission("layout-coefficients.create");
   const canEdit = hasPermission("layout-coefficients.update");
   const canDelete = hasPermission("layout-coefficients.delete");
+  const canViewEntries = hasPermission("productivity-entries.view");
   const canApplyGenerate = canAdd && canEdit;
 
   const [loading, setLoading] = useState(false);
@@ -93,6 +107,7 @@ export const LayoutCoeffTab: React.FC = () => {
     useTableContextMenu<LayoutCoefficient>();
   const [submitting, setSubmitting] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [rows, setRows] = useState<LayoutCoefficient[]>([]);
   const [keyword, setKeyword] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -112,6 +127,26 @@ export const LayoutCoeffTab: React.FC = () => {
   const [applyLoading, setApplyLoading] = useState(false);
   const [previewData, setPreviewData] =
     useState<GenerateFromSPreviewResponse | null>(null);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<LayoutCoefficient | null>(
+    null,
+  );
+  const [missingLayoutCount, setMissingLayoutCount] = useState(0);
+  const [missingModalOpen, setMissingModalOpen] = useState(false);
+
+  const refreshMissingCount = useCallback(async () => {
+    if (!canViewEntries) return;
+    try {
+      const res = await productivityEntryService.getIssues();
+      setMissingLayoutCount(
+        res.missing_layout.length + res.layout_issues.length,
+      );
+    } catch {
+      // Giữ nguyên badge; khi mở modal sẽ hiển thị lỗi rõ ràng nếu API thất bại.
+    }
+  }, [canViewEntries]);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -140,7 +175,40 @@ export const LayoutCoeffTab: React.FC = () => {
 
   useEffect(() => {
     fetchAll();
-  }, [fetchAll]);
+    void refreshMissingCount();
+  }, [fetchAll, refreshMissingCount]);
+
+  const handleDownloadTemplate = async () => {
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
+    try {
+      const { blob, filename } =
+        await layoutCoefficientService.downloadImportTemplate();
+      triggerBlobDownload(blob, filename);
+      showToast.success("Đã tải file Excel mẫu hệ số Layout.");
+    } catch (err) {
+      const msg = await extractBlobAxiosErrorMessage(
+        err,
+        "Không thể tải file Excel mẫu.",
+      );
+      showToast.error({
+        message: "Tải file mẫu thất bại",
+        description: msg,
+      });
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
+
+  const openGlobalHistory = () => {
+    setHistoryTarget(null);
+    setHistoryOpen(true);
+  };
+
+  const openRowHistory = (record: LayoutCoefficient) => {
+    setHistoryTarget(record);
+    setHistoryOpen(true);
+  };
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -215,6 +283,7 @@ export const LayoutCoeffTab: React.FC = () => {
       }
       setModalOpen(false);
       await fetchAll();
+      await refreshMissingCount();
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "errorFields" in err) {
         return;
@@ -237,6 +306,7 @@ export const LayoutCoeffTab: React.FC = () => {
       await layoutCoefficientService.remove(id);
       showToast.success({ message: "Đã xoá hệ số layout" });
       await fetchAll();
+      await refreshMissingCount();
     } catch (err) {
       showToast.error({
         message: "Xoá hệ số layout thất bại",
@@ -450,53 +520,54 @@ export const LayoutCoeffTab: React.FC = () => {
     <div>
       <div
         className="vg-filter-bar"
-        style={{ justifyContent: "space-between", marginBottom: 14 }}
+        style={{
+          flexDirection: "column",
+          alignItems: "stretch",
+          gap: 10,
+          marginBottom: 14,
+        }}
       >
-        <Space wrap>
-          <Input
-            allowClear
-            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="Tìm mã hàng / hệ số..."
-            value={keyword}
-            onChange={(e) => {
-              setKeyword(e.target.value);
-              setCurrentPage(1);
-            }}
-            style={{ width: 240 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={fetchAll} loading={loading}>
-            Tải lại
-          </Button>
-        </Space>
-
-        {(canView || canEdit || canAdd) && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
           <Space wrap>
-            {canView && (
-              <Button
-                icon={<ThunderboltOutlined />}
-                onClick={handleOpenPreview}
-                loading={previewLoading}
-              >
-                Tạo mã theo bộ S (xem trước)
-              </Button>
+            <Input
+              allowClear
+              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              placeholder="Tìm mã hàng / hệ số..."
+              value={keyword}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setCurrentPage(1);
+              }}
+              style={{ width: 240 }}
+            />
+            <Button icon={<ReloadOutlined />} onClick={fetchAll} loading={loading}>
+              Tải lại
+            </Button>
+          </Space>
+
+          <Space wrap>
+            {canViewEntries && (
+              <Badge count={missingLayoutCount} overflowCount={99999}>
+                <Button
+                  icon={<ExclamationCircleOutlined />}
+                  onClick={() => setMissingModalOpen(true)}
+                >
+                  Danh sách mã thiếu
+                </Button>
+              </Badge>
             )}
-            {canEdit && (
-              <>
-                <Button
-                  icon={<CalculatorOutlined />}
-                  onClick={handleCalcCoefficient}
-                  loading={actionLoading}
-                >
-                  Tính Diện tích sản phẩm chuẩn
-                </Button>
-                <Button
-                  icon={<SyncOutlined />}
-                  onClick={handleRecalculate}
-                  loading={actionLoading}
-                >
-                  Tính lại hệ số layout
-                </Button>
-              </>
+            {canView && (
+              <Button icon={<HistoryOutlined />} onClick={openGlobalHistory}>
+                Lịch sử thay đổi
+              </Button>
             )}
             {canAdd && (
               <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
@@ -504,6 +575,70 @@ export const LayoutCoeffTab: React.FC = () => {
               </Button>
             )}
           </Space>
+        </div>
+
+        {(canAdd || canView || canEdit) && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              paddingTop: 10,
+              borderTop: "1px solid #f1f5f9",
+            }}
+          >
+            <Space wrap>
+              {canAdd && (
+                <>
+                  <Button
+                    icon={<DownloadOutlined />}
+                    onClick={handleDownloadTemplate}
+                    loading={downloadingTemplate}
+                  >
+                    Tải file mẫu
+                  </Button>
+                  <Button
+                    icon={<UploadOutlined />}
+                    onClick={() => setImportOpen(true)}
+                  >
+                    Import Excel
+                  </Button>
+                </>
+              )}
+            </Space>
+
+            <Space wrap>
+              {canView && (
+                <Button
+                  icon={<ThunderboltOutlined />}
+                  onClick={handleOpenPreview}
+                  loading={previewLoading}
+                >
+                  Tạo mã theo bộ S (xem trước)
+                </Button>
+              )}
+              {canEdit && (
+                <>
+                  <Button
+                    icon={<CalculatorOutlined />}
+                    onClick={handleCalcCoefficient}
+                    loading={actionLoading}
+                  >
+                    Tính Diện tích sản phẩm chuẩn
+                  </Button>
+                  <Button
+                    icon={<SyncOutlined />}
+                    onClick={handleRecalculate}
+                    loading={actionLoading}
+                  >
+                    Tính lại hệ số layout
+                  </Button>
+                </>
+              )}
+            </Space>
+          </div>
         )}
       </div>
 
@@ -532,6 +667,16 @@ export const LayoutCoeffTab: React.FC = () => {
         state={menuState}
         onClose={closeMenu}
         items={(record) => [
+          ...(canView
+            ? [
+                {
+                  key: "history",
+                  label: "Lịch sử thay đổi",
+                  icon: <HistoryOutlined style={{ color: "#0e6481" }} />,
+                  onClick: () => openRowHistory(record),
+                },
+              ]
+            : []),
           ...(canEdit
             ? [
                 {
@@ -780,6 +925,45 @@ export const LayoutCoeffTab: React.FC = () => {
           </div>
         </div>
       </Modal>
+      <CoefficientImportModal
+        open={importOpen}
+        title="Import Excel — Hệ số Layout"
+        description="Tải file mẫu, nhập mã hàng, kích thước L/W/H hoặc diện tích sản phẩm theo đúng quy tắc Backend. Không ghi đè mã hàng đã tồn tại."
+        onCancel={() => setImportOpen(false)}
+        onDownloadTemplate={() =>
+          layoutCoefficientService.downloadImportTemplate()
+        }
+        onImport={(file) => layoutCoefficientService.importExcel(file)}
+        onSuccess={async () => {
+          await fetchAll();
+          await refreshMissingCount();
+        }}
+      />
+
+      <CoefficientHistoryModal
+        open={historyOpen}
+        title={
+          historyTarget
+            ? `Lịch sử thay đổi hệ số Layout — ${historyTarget.item_code}`
+            : "Lịch sử thay đổi hệ số Layout"
+        }
+        coefficientType="layout"
+        lockedCoefficientId={historyTarget?.id}
+        lockedItemCode={historyTarget?.item_code}
+        onCancel={() => setHistoryOpen(false)}
+        fetchHistory={(params) => layoutCoefficientService.getHistory(params)}
+      />
+
+      <MissingCoefficientsModal
+        open={missingModalOpen}
+        onCancel={() => setMissingModalOpen(false)}
+        defaultTab="missing_layout"
+        onDataLoaded={(res) =>
+          setMissingLayoutCount(
+            res.missing_layout.length + res.layout_issues.length,
+          )
+        }
+      />
     </div>
   );
 };

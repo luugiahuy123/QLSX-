@@ -1,5 +1,6 @@
-import React, { useMemo } from "react";
-import { Alert, Collapse, Space, Tag, Typography } from "antd";
+import React from "react";
+import { Alert, Button, Space, Tag, Typography } from "antd";
+import { ExclamationCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 
 const { Text } = Typography;
 
@@ -20,118 +21,72 @@ export interface ProductivityIssueRow {
   row_count?: number;
 }
 
-interface UnifiedIssue {
-  key: string;
-  item_code: string;
-  layout_key11: string;
-  stdMissing: boolean;
-  layoutMissing: boolean;
-  reasons: string[];
-}
-
 interface ProductivityIssuesPanelProps {
   stdMissingList: ProductivityIssueRow[];
+  missingLayoutList?: ProductivityIssueRow[];
   layoutIssueList: ProductivityIssueRow[];
+  issuesError?: string | null;
+  onOpenModal?: () => void;
+  onRetry?: () => void;
 }
 
 export const ProductivityIssuesPanel: React.FC<ProductivityIssuesPanelProps> = ({
   stdMissingList,
+  missingLayoutList = [],
   layoutIssueList,
+  issuesError,
+  onOpenModal,
+  onRetry,
 }) => {
-  const unified = useMemo(() => {
-    const map = new Map<string, UnifiedIssue>();
-
-    const merge = (r: ProductivityIssueRow, source: "std" | "layout") => {
-      const itemCode = String(r.item_code ?? "").trim().toUpperCase();
-      const key11 = String(
-        r.layout_key11 || itemCode.substring(0, 11),
-      ).trim().toUpperCase();
-      const k = `${itemCode}__${key11}`;
-
-      const rawSaved = r.qty_layout_output;
-      const saved =
-        rawSaved === null || rawSaved === undefined || rawSaved === ""
-          ? NaN
-          : Number(rawSaved);
-      const qtyActual = Number(r.qty_actual ?? 0);
-      const reasonStr = String(r.reason ?? "").trim();
-
-      const stdMissing = source === "std" || Boolean(r.missing_standard);
-      const layoutMissing =
-        source === "layout" ||
-        Boolean(r.missing_layout) ||
-        reasonStr.includes("Thiếu hệ số layout") ||
-        reasonStr.includes("SL theo SP Layout = 0") ||
-        (Number.isFinite(saved) && saved === 0 && qtyActual > 0);
-
-      if (!stdMissing && !layoutMissing) return;
-
-      const existing = map.get(k);
-      if (existing) {
-        existing.stdMissing = existing.stdMissing || stdMissing;
-        existing.layoutMissing = existing.layoutMissing || layoutMissing;
-        if (reasonStr && !existing.reasons.includes(reasonStr)) {
-          existing.reasons.push(reasonStr);
+  if (issuesError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message="Không thể kiểm tra danh sách mã hàng thiếu hệ số"
+        description={issuesError}
+        action={
+          onRetry ? (
+            <Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>
+              Thử lại
+            </Button>
+          ) : undefined
         }
-      } else {
-        map.set(k, {
-          key: k,
-          item_code: itemCode,
-          layout_key11: key11,
-          stdMissing,
-          layoutMissing,
-          reasons: reasonStr ? [reasonStr] : [],
-        });
-      }
-    };
+      />
+    );
+  }
 
-    stdMissingList.forEach((r) => merge(r, "std"));
-    layoutIssueList.forEach((r) => merge(r, "layout"));
+  const totalCount =
+    stdMissingList.length + missingLayoutList.length + layoutIssueList.length;
 
-    return Array.from(map.values());
-  }, [stdMissingList, layoutIssueList]);
-
-  if (unified.length === 0) return null;
+  if (totalCount === 0) return null;
 
   return (
-    <Collapse
-      defaultActiveKey={[]}
-      items={[
-        {
-          key: "issues",
-          label: (
-            <Space>
-              <Tag color="warning">Cảnh báo hệ số ({unified.length} mã hàng)</Tag>
-              <Text type="secondary" style={{ fontSize: 12.5 }}>
-                Nhấn để xem các mã hàng đang thiếu hệ số chuẩn hoặc hệ số layout
-              </Text>
-            </Space>
-          ),
-          children: (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {unified.map((u) => (
-                <Alert
-                  key={u.key}
-                  type="warning"
-                  showIcon
-                  style={{ padding: "6px 10px" }}
-                  message={
-                    <Space size={6} wrap>
-                      <Text strong>{u.item_code || "—"}</Text>
-                      {u.stdMissing && <Tag color="red">Thiếu HS chuẩn</Tag>}
-                      {u.layoutMissing && (
-                        <Tag color="orange">
-                          {u.reasons[0] || "Thiếu HS layout"}
-                        </Tag>
-                      )}
-                    </Space>
-                  }
-                />
-              ))}
-            </div>
-          ),
-        },
-      ]}
+    <Alert
+      type="warning"
+      showIcon
+      icon={<ExclamationCircleOutlined />}
+      message={
+        <Space wrap size={8}>
+          <Text strong>Phát hiện mã hàng thiếu hoặc có vấn đề hệ số:</Text>
+          {stdMissingList.length > 0 && (
+            <Tag color="red">Thiếu HS chuẩn: {stdMissingList.length}</Tag>
+          )}
+          {missingLayoutList.length > 0 && (
+            <Tag color="orange">Thiếu HS Layout: {missingLayoutList.length}</Tag>
+          )}
+          {layoutIssueList.length > 0 && (
+            <Tag color="volcano">Vấn đề Layout: {layoutIssueList.length}</Tag>
+          )}
+        </Space>
+      }
+      action={
+        onOpenModal ? (
+          <Button size="small" type="primary" onClick={onOpenModal}>
+            Xem danh sách mã thiếu ({totalCount})
+          </Button>
+        ) : undefined
+      }
     />
   );
 };

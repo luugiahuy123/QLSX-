@@ -64,4 +64,88 @@ describe("standardCoefficientService (QLSX Version 16 GUID)", () => {
     );
     expect(deleteSpy).toHaveBeenCalledWith(`/standard-coefficients/${stdId}`);
   });
+
+  it("calls import-template, import-excel, and history endpoints", async () => {
+    const blob = new Blob(["xlsx"]);
+    const getSpy = vi
+      .spyOn(qlsxApiClient, "get")
+      .mockResolvedValueOnce({
+        data: blob,
+        headers: {
+          "content-disposition": 'attachment; filename="template_std.xlsx"',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          current_page: 1,
+          per_page: 20,
+          total: 1,
+          last_page: 1,
+          data: [
+            {
+              id: "h-1",
+              item_code: "SP001",
+              action: "import_excel",
+              source: "import_excel",
+              performed_by: "Tester",
+              performed_at: "2026-12-08T08:00:00Z",
+              excel_row: 2,
+            },
+          ],
+        },
+      } as never);
+    const postSpy = vi
+      .spyOn(qlsxApiClient, "post")
+      .mockResolvedValueOnce({
+        data: {
+          total_rows: 2,
+          success_count: 1,
+          failed_count: 1,
+          errors: [{ row_number: 3, item_code: "SP002", reason: "Trùng mã" }],
+        },
+      } as never);
+
+    const tpl = await standardCoefficientService.downloadImportTemplate();
+    expect(tpl.filename).toBe("template_std.xlsx");
+    expect(tpl.blob).toBe(blob);
+    expect(getSpy).toHaveBeenNthCalledWith(
+      1,
+      "/standard-coefficients/import-template",
+      { responseType: "blob", timeout: 60000 },
+    );
+
+    const file = new File(["test"], "std.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const imp = await standardCoefficientService.importExcel(file);
+    expect(imp.total_rows).toBe(2);
+    expect(imp.success_count).toBe(1);
+    expect(imp.failed_count).toBe(1);
+    expect(imp.errors).toEqual([
+      { row_number: 3, item_code: "SP002", reason: "Trùng mã" },
+    ]);
+    expect(postSpy).toHaveBeenCalledWith(
+      "/standard-coefficients/import-excel",
+      expect.any(FormData),
+      { timeout: 120000 },
+    );
+
+    const hist = await standardCoefficientService.getHistory({
+      item_code: "SP001",
+      action: "import_excel",
+      page: 1,
+      per_page: 20,
+    });
+    expect(hist.total).toBe(1);
+    expect(hist.data[0].item_code).toBe("SP001");
+    expect(getSpy).toHaveBeenNthCalledWith(2, "/standard-coefficients/history", {
+      params: {
+        item_code: "SP001",
+        action: "import_excel",
+        page: 1,
+        per_page: 20,
+      },
+      timeout: 60000,
+    });
+  });
 });

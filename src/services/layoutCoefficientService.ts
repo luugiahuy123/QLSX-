@@ -1,5 +1,17 @@
 import qlsxApiClient from "./api/qlsxApiClient";
 import type { LayoutCoefficient } from "@/types/models";
+import {
+  extractFilenameFromContentDisposition,
+  getContentDispositionHeader,
+} from "@/utils/fileDownload";
+import {
+  buildHistoryQueryParams,
+  normalizeCoefficientHistoryResponse,
+  normalizeCoefficientImportResult,
+  type CoefficientHistoryQueryParams,
+  type CoefficientHistoryResponse,
+  type CoefficientImportResult,
+} from "./coefficientImportHistory";
 
 function extractArray<T>(data: unknown): T[] {
   if (Array.isArray(data)) return data as T[];
@@ -133,5 +145,50 @@ export const layoutCoefficientService = {
       "/layout-coefficients/generate-from-s-db/apply",
     );
     return data;
+  },
+
+  async downloadImportTemplate(): Promise<{ blob: Blob; filename: string }> {
+    const res = await qlsxApiClient.get<Blob>(
+      "/layout-coefficients/import-template",
+      {
+        responseType: "blob",
+        timeout: 60000,
+      },
+    );
+    const filename = extractFilenameFromContentDisposition(
+      getContentDispositionHeader(res.headers),
+      "MauImportHeSoLayout.xlsx",
+    );
+    return { blob: res.data, filename };
+  },
+
+  async importExcel(file: File): Promise<CoefficientImportResult> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const { data } = await qlsxApiClient.post<unknown>(
+      "/layout-coefficients/import-excel",
+      formData,
+      {
+        timeout: 120000,
+      },
+    );
+    return normalizeCoefficientImportResult(data);
+  },
+
+  async getHistory(
+    params: CoefficientHistoryQueryParams = {},
+  ): Promise<CoefficientHistoryResponse> {
+    const { data } = await qlsxApiClient.get<unknown>(
+      "/layout-coefficients/history",
+      {
+        params: buildHistoryQueryParams(params),
+        timeout: 60000,
+      },
+    );
+    return normalizeCoefficientHistoryResponse(
+      data,
+      params.page,
+      params.per_page,
+    );
   },
 };

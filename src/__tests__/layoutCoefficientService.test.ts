@@ -101,4 +101,75 @@ describe("layoutCoefficientService (QLSX Version 18 GUID)", () => {
     );
     expect(postSpy.mock.calls[4]).toHaveLength(1);
   });
+
+  it("calls layout import-template, import-excel, and history endpoints", async () => {
+    const blob = new Blob(["xlsx"]);
+    const getSpy = vi
+      .spyOn(qlsxApiClient, "get")
+      .mockResolvedValueOnce({
+        data: blob,
+        headers: {
+          "content-disposition": 'attachment; filename="template_layout.xlsx"',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          current_page: 1,
+          per_page: 20,
+          total: 1,
+          last_page: 1,
+          data: [
+            {
+              id: "lh-1",
+              item_code: "66-84008-01",
+              action: "update",
+              source: "manual",
+              performed_by: "Tester",
+            },
+          ],
+        },
+      } as never);
+    const postSpy = vi
+      .spyOn(qlsxApiClient, "post")
+      .mockResolvedValueOnce({
+        data: {
+          total_rows: 1,
+          success_count: 1,
+          failed_count: 0,
+          errors: [],
+        },
+      } as never);
+
+    const tpl = await layoutCoefficientService.downloadImportTemplate();
+    expect(tpl.filename).toBe("template_layout.xlsx");
+    expect(getSpy).toHaveBeenNthCalledWith(
+      1,
+      "/layout-coefficients/import-template",
+      { responseType: "blob", timeout: 60000 },
+    );
+
+    const file = new File(["test"], "layout.xlsx");
+    const imp = await layoutCoefficientService.importExcel(file);
+    expect(imp.success_count).toBe(1);
+    expect(postSpy).toHaveBeenCalledWith(
+      "/layout-coefficients/import-excel",
+      expect.any(FormData),
+      { timeout: 120000 },
+    );
+
+    const hist = await layoutCoefficientService.getHistory({
+      coefficient_id: layoutId,
+      page: 1,
+      per_page: 20,
+    });
+    expect(hist.data[0].item_code).toBe("66-84008-01");
+    expect(getSpy).toHaveBeenNthCalledWith(2, "/layout-coefficients/history", {
+      params: {
+        coefficient_id: layoutId,
+        page: 1,
+        per_page: 20,
+      },
+      timeout: 60000,
+    });
+  });
 });
